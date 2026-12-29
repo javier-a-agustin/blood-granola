@@ -1,6 +1,6 @@
 Package {
   name: "granola"
-  version: "0.0.2"
+  version: "0.0.3"
   entry: "granola.main"
   toolchain: "0.0.26"
   deps: [
@@ -35,7 +35,16 @@ Package {
     Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
   ]
   ffi: .Some { value: Ffi {
-    symbols: ["CoInitializeEx", "CoUninitialize", "CoCreateInstance", "CoTaskMemFree"]
-    windows: Link { libs: ["ole32"] }
+    symbols: ["wasapi_*", "whisper_*"]
+    common: Link {
+      c_sources: ["native/wasapi_shim.c", "native/whisper_shim.c"]
+      c_flags: ["-std=c11"]
+    }
+    linux: Link {
+      libs: ["dl"]
+    }
+    windows: Link {
+      libs: ["ole32"]
+    }
   } }
 }

@@ -15,7 +15,7 @@ pub struct TranscriptionConfig {
   use_local: bool = false
 }
 
-/// Placeholder PCM path. Delegates to `granola.transcribe.from_pcm`.
+/// Offline PCM path. Live capture uses `granola.transcribe.transcribe_chunk`.
 pub fn from_pcm(pcm: Vec<i16>, config: TranscriptionConfig) -> Result<str, TranscriptionError> {
   let _ = config
   let result = granola.transcribe.from_pcm(pcm, 16000, 1)

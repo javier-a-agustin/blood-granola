@@ -1,0 +1,59 @@
+namespace granola.pcm
+
+test "downmix stereo averages channels" {
+  let stereo: Vec<i16> = [1000i16, 3000i16, -2000i16, 2000i16]
+  let mono = downmix_i16(stereo, 2)
+  assert mono.len() == 2
+  assert mono[0] == 2000i16
+  assert mono[1] == 0i16
+}
+
+test "resample 32 kHz to 16 kHz halves the length" {
+  let input: Vec<i16> = []
+  for i in 0..32 {
+    input.push(i.to_i16())
+  }
+  let out = resample_linear_i16(input, 32000, 16000)
+  assert out.len() == 16
+  assert out[0] == 0i16
+}
+
+test "float stereo  frames become 16 kHz mono" {
+  // 32 frames of stereo silence at 32 kHz -> 16 mono samples at 16 kHz.
+  let frames: Vec<f32> = []
+  for i in 0..64 {
+    let _ = i
+    frames.push(0.0f32)
+  }
+  let out = to_mono_16k_from_f32(frames, 2, 32000)
+  assert out.len() == 16
+  assert out[0] == 0i16
+}
+
+test "wav header is 44 bytes plus payload" {
+  let pcm: Vec<i16> = [0i16, 1i16, -1i16]
+  let wav = wav_encode(pcm, 16000, 1)
+  assert wav.len() == 44 + 6
+  assert wav[0] == 'R'
+  assert wav[1] == 'I'
+  assert wav[2] == 'F'
+  assert wav[3] == 'F'
+  assert wav[8] == 'W'
+  assert wav[22] == 1
+  assert wav[24] == 0x80
+  assert wav[25] == 0x3e
+}
+
+test "chunk_pcm keeps a short tail" {
+  let pcm: Vec<i16> = [1i16, 2i16, 3i16, 4i16, 5i16]
+  let chunks = chunk_pcm(pcm, 2)
+  assert chunks.len() == 3
+  assert chunks[0].len() == 2
+  assert chunks[1].len() == 2
+  assert chunks[2].len() == 1
+  assert chunks[2][0] == 5i16
+}
+
+test "eight seconds is 128000 samples" {
+  assert samples_for_seconds(8) == 128000
+}

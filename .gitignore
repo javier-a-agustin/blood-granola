@@ -10,6 +10,12 @@ target/
 /data/
 *.tmp
 
+# Optional whisper bridge outputs and models
+granola_whisper.dll
+libgranola_whisper.so
+libgranola_whisper.dylib
+*.bin
+
 # OS
 .DS_Store
 Thumbs.db
