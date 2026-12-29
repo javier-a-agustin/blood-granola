@@ -3,6 +3,7 @@ namespace granola
 /// Windows 11 desktop prototype for Blood Granola.
 /// Type rough notes + optional transcript, click Enhance to get structured notes via OpenRouter.
 /// Set OPENROUTER_API_KEY before running.
+/// Meeting history is persisted to granola_history.json next to the binary / cwd.
 
 @derive(Copy, Eq)
 enum Msg {
@@ -13,9 +14,10 @@ enum Msg {
   TranscriptChanged(str)
   Enhance
   NewMeeting
+  LoadHistory
 }
 
-@derive(Copy)
+@derive(Copy, std.Json)
 struct Meeting {
   title: str = "Untitled meeting"
   notes: str = ""
@@ -45,6 +47,23 @@ struct Choice { message: ChoiceMsg }
 
 @derive(std.Json)
 struct ChatResp { choices: Vec<Choice> }
+
+const HISTORY_PATH: str = "granola_history.json"
+
+fn load_history() -> Vec<Meeting>
+  needs { std.sys.Fs } {
+  match std.sys.Fs.read_text(HISTORY_PATH) {
+    .Ok(text) => std.json.decode<Vec<Meeting>>(text) ?? []
+    .Err(_) => []
+  }
+}
+
+fn save_history(history: Vec<Meeting>)
+  needs { std.sys.Fs }
+  fails { std.sys.IoError } {
+  let text = std.json.encode(history)
+  std.sys.Fs.write_text(HISTORY_PATH, text)?
+}
 
 fn enhance_notes(notes: str, transcript: str, api_key: str) -> str
   needs { http.Client }
@@ -85,7 +104,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.label(s.status)
     v.label("Meetings in history: ${s.history.len}")
 
-    v.field("notes", "Rough notes (multi-line supported via editor in next step)", s.current.notes, ui.FieldSpec {}, |text| Msg.NotesChanged(text))
+    v.field("notes", "Rough notes", s.current.notes, ui.FieldSpec {}, |text| Msg.NotesChanged(text))
     v.field("transcript", "Transcript (paste or future live capture)", s.current.transcript, ui.FieldSpec {}, |text| Msg.TranscriptChanged(text))
 
     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
@@ -109,10 +128,12 @@ fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     .StartMeeting => s.recording = true
     .StopMeeting  => {
       s.recording = false
-      // Auto-save to history on stop if there's content
       if s.current.notes != "" || s.current.transcript != "" {
         s.history.push(s.current)
-        s.status = "Meeting stopped and saved to history"
+        match save_history(s.history) {
+          .Ok(_) => s.status = "Meeting stopped and saved"
+          .Err(e) => s.status = "Stopped but save failed: $e"
+        }
       }
     }
     .ClearNotes => {
@@ -126,6 +147,7 @@ fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     .NewMeeting => {
       if s.current.notes != "" || s.current.enhanced != "" {
         s.history.push(s.current)
+        let _ = save_history(s.history)
       }
       s.current = Meeting {}
       s.recording = false
@@ -151,11 +173,18 @@ fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
         }
       }
     }
+    .LoadHistory => {
+      s.history = load_history()
+      s.status = "Loaded ${s.history.len} meetings from history"
+    }
   }
 }
 
 pub fn main() -> u8 {
   provide { ui.WindowHost, http.Client.Host, std.sys.Host } {
-    ui.app.run("Blood Granola", 1000.0, 800.0, State {}, draw, on)
+    let mut initial = State {}
+    initial.history = load_history()
+    initial.status = "Loaded ${initial.history.len} meetings"
+    ui.app.run("Blood Granola", 1000.0, 800.0, initial, draw, on)
   }
 }
