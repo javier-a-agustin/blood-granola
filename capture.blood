@@ -1,0 +1,33 @@
+namespace granola.capture
+
+/// Future audio capture layer for Windows.
+///
+/// Plan:
+/// - FFI to WASAPI for microphone + system loopback (Windows 10/11)
+/// - Feed PCM into pkg/audio RingBuffer
+/// - VAD + resampling in pure Blood (pkg/audio)
+/// - Then hand chunks to a transcription backend
+///
+/// pkg/audio currently has no device I/O, so capture must be platform FFI.
+
+pub enum CaptureError {
+  DeviceNotFound
+  InitFailed
+  Unsupported
+}
+
+pub struct CaptureConfig {
+  sample_rate: u32 = 16000
+  channels: u8 = 1
+  enable_loopback: bool = true
+}
+
+/// Placeholder. Will become an effect that provides AudioCapture.
+pub fn start(config: CaptureConfig) -> Result<(), CaptureError> {
+  // TODO: WASAPI FFI init
+  .Err(.Unsupported)
+}
+
+pub fn stop() {
+  // TODO
+}
