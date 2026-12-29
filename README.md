@@ -2,7 +2,7 @@
 
 Windows 11 desktop AI meeting notepad inspired by Granola.
 
-**Goal:** Bot-free local audio capture (mic + system loopback), type rough notes during the meeting, then produce structured notes with action items and resolved dates from the transcript + LLM. Chat over your meeting history.
+**Goal:** Bot-free local audio capture (mic + system loopback), type rough notes during the meeting, then produce structured notes with action items from the transcript + LLM. Chat over your meeting history.
 
 Written primarily in the [Blood](https://github.com/anomalyco/blood) programming language (pre-alpha systems language from Anomaly).
 
@@ -10,11 +10,12 @@ Written primarily in the [Blood](https://github.com/anomalyco/blood) programming
 
 - [x] GitHub repo + basic package manifest
 - [x] Minimal native window skeleton using `pkg/ui` (dark theme, status, buttons)
-- [x] **LLM note enhancement prototype** (OpenRouter)
-- [ ] Proper multi-line notes editor
+- [x] **LLM note enhancement prototype** (OpenRouter) — now accepts notes + transcript
+- [x] Basic meeting model + in-memory history stub (saves on Stop / New)
+- [ ] Proper multi-line notes editor (`v.editor` + `SharedDocument`)
 - [ ] WASAPI mic + loopback audio capture (Windows)
-- [ ] Local transcription
-- [ ] Meeting history & chat
+- [ ] Local or API transcription
+- [ ] Persistent meeting history & chat
 
 Windows support in Blood `pkg/ui` is **experimental** (Win32 + Direct3D 12 + DirectWrite). Audio device I/O is not in `pkg/audio` yet (it is processing-only); capture will use FFI to WASAPI.
 
@@ -42,9 +43,9 @@ Windows support in Blood `pkg/ui` is **experimental** (Win32 + Direct3D 12 + Dir
    blood run
    ```
 
-5. Type some rough notes in the field, click **Enhance with AI**.
+5. Type rough notes (and optionally paste a transcript) in the fields, click **Enhance with AI**.
 
-The app will call OpenRouter (`openai/gpt-4o-mini` by default) and display the structured notes.
+The app calls OpenRouter (`openai/gpt-4o-mini` by default) and displays the structured notes. Stopping a meeting with content saves it to an in-memory history list.
 
 > Blood is pre-alpha. If the HTTP or UI APIs have shifted, minor fixes may be needed. The enhancement call is synchronous (UI pauses briefly while waiting for the model).
 
@@ -53,16 +54,26 @@ The app will call OpenRouter (`openai/gpt-4o-mini` by default) and display the s
 ```
 UI (pkg/ui)
   ↓
-State + Msg (Start/Stop, notes edits, Enhance, …)
+State + Msg (Start/Stop, notes/transcript edits, Enhance, NewMeeting, …)
   ↓
-AudioCapture (FFI → WASAPI mic + loopback)   ← future
+AudioCapture (FFI → WASAPI mic + loopback)   ← next major piece
   ↓
 pkg/audio RingBuffer + VAD + resample
   ↓
 Transcription (local model or API)
   ↓
 LLM enhancement (OpenRouter) → structured notes + action items
+  ↓
+Meeting history (persist + chat)
 ```
+
+## Next implementation steps
+
+1. Switch notes field to `v.editor` + `ui.SharedDocument` for real multi-line editing.
+2. Flesh out `capture.blood` with WASAPI FFI (enumerate devices, loopback + mic, PCM ring buffer).
+3. Add a transcription path (Whisper.cpp style local or OpenRouter/audio API).
+4. Persist meetings (JSON or SQLite via `pkg/bsqlite`) and add a sidebar list.
+5. Chat over one or many meetings.
 
 ## License
 
