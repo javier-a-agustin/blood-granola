@@ -1,0 +1,53 @@
+namespace granola.transcribe
+
+/// Placeholder transcription API.
+///
+/// Accepts either a PCM buffer (future WASAPI path) or already-decoded text
+/// (paste / import). A real backend (Whisper.cpp, OpenRouter audio, etc.) can
+/// replace `from_pcm` without changing callers.
+@derive(Copy)
+pub enum TranscribeError {
+  Empty
+  Unsupported
+}
+
+pub struct TranscribeResult {
+  text: str = ""
+  source: str = "placeholder"
+}
+
+/// Pass through pasted or imported transcript text.
+pub fn from_text(text: str) -> TranscribeResult {
+  TranscribeResult { text: text.trim(), source: "text" }
+}
+
+/// Placeholder PCM path. Counts samples and estimates duration so the UI can
+/// show that audio arrived. Does not run a speech model.
+pub fn from_pcm(pcm: Vec<i16>, sample_rate: u32, channels: u8) -> TranscribeResult {
+  if pcm.len() == 0 {
+    return TranscribeResult { text: "", source: "pcm-empty" }
+  }
+  let ch: u64 = if channels == 0 { 1u64 } else { channels.to_u64() }
+  let rate: u32 = if sample_rate == 0 { 16000u32 } else { sample_rate }
+  let frames = pcm.len() / ch
+  let ms = if rate == 0 { 0u64 } else { (frames * 1000) / rate.to_u64() }
+  let line = "[pcm "
+  std.text.push_u64(mut line, pcm.len())
+  line.push(" samples, ")
+  std.text.push_u64(mut line, ms)
+  line.push(" ms @ ")
+  std.text.push_u64(mut line, rate.to_u64())
+  line.push(" Hz — transcription backend not wired]")
+  TranscribeResult { text: line, source: "pcm-placeholder" }
+}
+
+/// Append a new transcription chunk onto an existing transcript.
+pub fn append_chunk(existing: str, chunk: str) -> str {
+  let piece = chunk.trim()
+  if piece == "" { return existing.clone() }
+  if existing.trim() == "" { return piece.clone() }
+  let out = existing.clone()
+  if !out.ends_with("\n") { out.push("\n") }
+  out.push(piece)
+  out
+}
