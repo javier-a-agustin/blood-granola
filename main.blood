@@ -18,6 +18,7 @@ enum Msg {
   DeleteSelected
   SaveNow
   PollCapture
+  CycleSource
 }
 
 @derive(Copy, Eq)
@@ -41,6 +42,9 @@ struct State {
   notes_doc: Option<ui.SharedDocument> = .None
   notes_pane: Option<ui.authority.Owner> = .None
   capture: Option<granola.capture.CaptureSession> = .None
+  source: granola.capture.CaptureSource = .Both
+  pcm_pending: Vec<i16> = []
+  captured_samples: u64 = 0
 }
 
 @derive(std.Json)
@@ -162,6 +166,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
       if s.capturing {
         ui.kit.badge(mut v, "st-cap", "Capturing", .Warn, .Dark)
       }
+      ui.kit.badge(mut v, "st-src", granola.capture.source_label(s.source), .Neutral, .Dark)
       if s.transcribing {
         ui.kit.badge(mut v, "st-tr", "Transcribing", .Accent, .Dark)
       }
@@ -213,7 +218,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
           }
           v.col("transcript-pane", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: pane_style }) { mut v =>
             v.label("Transcript")
-            v.label_styled("Paste text, or Start meeting to poll the capture placeholder.", muted)
+            v.label_styled("Paste text, or Start meeting to capture mic and system audio.", muted)
             v.field("transcript", "Transcript", s.current.transcript, tall, { move text => Msg.TranscriptChanged(text) })
           }
         }
@@ -225,6 +230,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.button("stop", "Stop meeting", .StopMeeting)
           }
           v.button("clear", "Clear", .ClearNotes)
+          v.button("source", "Cycle source", .CycleSource)
           v.button("transcribe", "Apply transcript text", .TranscribePaste)
           v.button("enhance", "Enhance with AI", .Enhance)
           v.button("save", "Save", .SaveNow)
@@ -246,8 +252,38 @@ fn draw(s: State, mut v: ui.View<Msg>) {
   }
 }
 
+fn flush_transcript(mut s: State, force: bool)
+  needs { http.Client, std.sys.Env, granola.transcribe.Whisper } {
+  let chunk_len = granola.pcm.samples_for_seconds(8)
+  if s.pcm_pending.len() == 0 { return }
+  if !force && s.pcm_pending.len() < chunk_len { return }
+  // Keep a short tail until stop, so a partial word is less likely to be cut.
+  if force && s.pcm_pending.len() < 1600 {
+    s.pcm_pending.clear()
+    return
+  }
+  s.transcribing = true
+  let pending = std.mem.take(mut s.pcm_pending)
+  let chunks = granola.pcm.chunk_pcm(pending, chunk_len)
+  let source = "none"
+  for i in 0..chunks.len() {
+    let chunk = chunks[i].clone()
+    if !force && chunk.len() < chunk_len {
+      s.pcm_pending = chunk
+    } else {
+      let result = granola.transcribe.transcribe_chunk(chunk)
+      source = result.source.clone()
+      if result.text != "" {
+        s.current.transcript = granola.transcribe.append_chunk(s.current.transcript, result.text)
+      }
+    }
+  }
+  s.status = "Transcribed chunk (${source})"
+  s.transcribing = false
+}
+
 fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
-  needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Clock } {
+  needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Clock, granola.capture.Wasapi, granola.transcribe.Whisper } {
   match msg {
     .StartMeeting => {
       s.recording = true
@@ -256,16 +292,24 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         s.current.id = new_id()
         s.current.created_at = now_ns()
       }
-      match granola.capture.start(granola.capture.CaptureConfig {}) {
+      s.pcm_pending.clear()
+      s.captured_samples = 0
+      let config = granola.capture.CaptureConfig { source: s.source }
+      match granola.capture.start(config) {
         .Ok(session) => {
           s.capturing = granola.capture.is_running(session)
+          let partial = granola.capture.is_partial(session)
           s.capture = .Some(session)
-          s.status = if granola.capture.is_windows() {
-            "Recording — WASAPI vtable capture is still a stub"
+          s.status = if partial {
+            "Recording — one capture source failed; using the source that opened"
           } else {
-            "Recording — capture stub (WASAPI is Windows-only)"
+            "Recording — capturing ${granola.capture.source_label(s.source)}"
           }
-          cmds.after(std.time.millis(400), .PollCapture)
+          cmds.after(std.time.millis(200), .PollCapture)
+        }
+        .Err(.Unsupported) => {
+          s.capturing = false
+          s.status = "Recording notes only — WASAPI capture needs Windows"
         }
         .Err(_) => {
           s.capturing = false
@@ -282,6 +326,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .None => ()
       }
       s.capture = .None
+      flush_transcript(mut s, true)
       upsert_current(mut s)
       if s.save_state is .Saved {
         s.status = "Meeting stopped and saved"
@@ -294,16 +339,17 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
           match granola.capture.poll_pcm(session) {
             .Ok(pcm) => {
               if pcm.len() > 0 {
-                s.transcribing = true
-                let chunk = granola.transcribe.from_pcm(pcm, 16000, 1)
-                s.current.transcript = granola.transcribe.append_chunk(s.current.transcript, chunk.text)
-                s.transcribing = false
+                s.captured_samples += pcm.len()
+                for sample in pcm {
+                  s.pcm_pending.push(sample)
+                }
+                flush_transcript(mut s, false)
               }
             }
             .Err(_) => s.status = "Capture poll failed"
           }
         }
-        cmds.after(std.time.millis(400), .PollCapture)
+        cmds.after(std.time.millis(200), .PollCapture)
       } else {
         s.capturing = false
       }
@@ -329,6 +375,14 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     .TitleChanged(text) => {
       s.current.title = text
       s.save_state = .Idle
+    }
+    .CycleSource => {
+      if s.recording {
+        s.status = "Stop recording before changing the capture source"
+      } else {
+        s.source = granola.capture.next_source(s.source)
+        s.status = "Capture source: ${granola.capture.source_label(s.source)}"
+      }
     }
     .TranscribePaste => {
       s.transcribing = true
@@ -460,7 +514,7 @@ fn boot() -> State needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn main() -> u8 {
-  provide { ui.WindowHost, http.Client.Host } {
+  provide { ui.WindowHost, http.Client.Host, granola.capture.Wasapi, granola.transcribe.Whisper } {
     ui.app.run("Blood Granola", 1180.0, 820.0, boot(), draw, on)
   }
 }
