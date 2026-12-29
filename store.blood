@@ -53,12 +53,46 @@ pub fn ensure_dir() -> bool needs { std.sys.Fs, std.sys.Env } {
   }
 }
 
+/// Older prototype path: a bare JSON array in the working directory.
+pub const LEGACY_PATH: str = "granola_history.json"
+
+fn stamp_legacy_ids(move meetings: Vec<granola.Meeting>) -> Vec<granola.Meeting> {
+  for i in 0..meetings.len() {
+    if meetings[i].id == "" {
+      let id = "legacy-"
+      std.text.push_u64(mut id, i)
+      meetings[i].id = id
+    }
+  }
+  meetings
+}
+
+fn load_legacy() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs } {
+  let present = std.sys.Fs.exists(LEGACY_PATH) ?? false
+  if !present { return ([], .None) }
+  let text = try {
+    std.sys.Fs.read_text(LEGACY_PATH)?
+  } catch {
+    std.sys.IoError { .. } => return ([], .Some(.Io))
+    std.Malformed { .. } => return ([], .Some(.Io))
+  }
+  if text.trim() == "" { return ([], .None) }
+  try {
+    let meetings = std.json.decode<Vec<granola.Meeting>>(text)?
+    (stamp_legacy_ids(move meetings), .None)
+  } catch {
+    std.json.Bad { .. } => ([], .Some(.BadJson))
+  }
+}
+
 /// Load meetings. Missing dir or missing file yields an empty list.
+/// If `meetings.json` is absent, import `granola_history.json` from the
+/// working directory (the previous prototype format).
 /// Corrupt JSON yields an empty list and `.BadJson`.
 pub fn load() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs, std.sys.Env } {
   let path = history_path()
   let present = std.sys.Fs.exists(path) ?? false
-  if !present { return ([], .None) }
+  if !present { return load_legacy() }
   let text = try {
     std.sys.Fs.read_text(path)?
   } catch {

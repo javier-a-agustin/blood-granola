@@ -80,6 +80,7 @@ OpenRouter enhance → structured notes
 | `store.blood` | Data dir, load/save, upsert, delete |
 | `capture.blood` | WASAPI/COM constants, FFI, start/stop/poll stubs |
 | `transcribe.blood` | Placeholder transcription API |
+| `transcription.blood` | Compatibility names (`from_text` / `from_pcm`) over `granola.transcribe` |
 
 ### History on disk
 
@@ -90,7 +91,7 @@ Meetings are stored as one JSON list:
 - last fallback: `./data/meetings.json`
 - override: `BLOOD_GRANOLA_DATA`
 
-Load runs at startup. A missing directory or file yields an empty list. Corrupt JSON yields an empty list and a status error. Save runs on Save / Stop / New / Enhance / Delete.
+Load runs at startup. A missing directory or file yields an empty list. If `meetings.json` is absent, startup also imports `./granola_history.json` (the earlier prototype format: a bare JSON array). Corrupt JSON yields an empty list and a status error. Save runs on Save / Stop / New / Enhance / Delete and always writes the new `meetings.json` list.
 
 `bsqlite` (Blood SQLite) would be a better later store: indexed lookup, chat-over-history queries, and safer concurrent updates. JSON is enough for this prototype and needs no extra package.
 

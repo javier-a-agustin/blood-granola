@@ -1,0 +1,28 @@
+namespace granola.transcription
+
+/// Compatibility wrapper around `granola.transcribe`.
+/// `main` landed a short placeholder in this file. The app uses
+/// `granola.transcribe`; these functions keep the older names callable.
+@derive(Copy)
+pub enum TranscriptionError {
+  ModelNotLoaded
+  UnsupportedFormat
+  ApiError
+}
+
+pub struct TranscriptionConfig {
+  language: str = "en"
+  use_local: bool = false
+}
+
+/// Placeholder PCM path. Delegates to `granola.transcribe.from_pcm`.
+pub fn from_pcm(pcm: Vec<i16>, config: TranscriptionConfig) -> Result<str, TranscriptionError> {
+  let _ = config
+  let result = granola.transcribe.from_pcm(pcm, 16000, 1)
+  .Ok(result.text)
+}
+
+/// Direct text path (pasted transcripts or future streaming).
+pub fn from_text(text: str) -> str {
+  granola.transcribe.from_text(text).text
+}

@@ -35,6 +35,18 @@ test "corrupt json loads empty with BadJson" {
   }
 }
 
+test "legacy granola_history.json imports when meetings.json is missing" {
+  provide { std.sys.MemFs, std.sys.Env.Empty } {
+    std.sys.write_text("granola_history.json", "[{\"title\":\"Old standup\",\"notes\":\"n\",\"transcript\":\"t\",\"enhanced\":\"\"}]")?
+    let (loaded, err) = load()
+    assert err is .None
+    assert loaded.len() == 1
+    assert loaded[0].title == "Old standup"
+    assert loaded[0].id == "legacy-0"
+    assert loaded[0].notes == "n"
+  }
+}
+
 test "upsert replaces by id and remove_id drops it" {
   let meetings: Vec<granola.Meeting> = []
   meetings = upsert(move meetings, sample("m1", "One"))
