@@ -1,0 +1,199 @@
+namespace granola.pcm
+
+/// Pure PCM helpers: downmix, resample, WAV encoding, and chunking.
+/// Capture on Windows already returns 16 kHz mono i16 from the WASAPI shim.
+/// These functions are the tested reference for that conversion and for
+/// building the WAV body sent to transcription.
+pub const TARGET_RATE: u32 = 16000
+
+pub fn clamp_i16(v: i32) -> i16 {
+  if v > 32767 { return 32767i16 }
+  if v < -32768 { return -32768i16 }
+  v.to_i16()
+}
+
+pub fn f32_to_i16(x: f32) -> i16 {
+  let y = std.f32.clamp(x, -1.0f32, 1.0f32)
+  let scaled = y * 32767.0f32
+  if scaled >= 0.0f32 { return (scaled + 0.5f32).to_i16() }
+  (scaled - 0.5f32).to_i16()
+}
+
+/// Average interleaved frames down to mono. `channels == 0` is treated as 1.
+pub fn downmix_i16(interleaved: Vec<i16>, channels: u8) -> Vec<i16> {
+  let ch: u64 = if channels == 0 { 1 } else { channels.to_u64() }
+  if ch == 1 { return interleaved.clone() }
+  let frames = interleaved.len() / ch
+  let out: Vec<i16> = []
+  for f in 0..frames {
+    let sum: i32 = 0
+    for c in 0..ch {
+      sum += interleaved[f * ch + c].to_i32()
+    }
+    out.push(clamp_i16(sum / ch.to_i32()))
+  }
+  out
+}
+
+pub fn downmix_f32(interleaved: Vec<f32>, channels: u8) -> Vec<f32> {
+  let ch: u64 = if channels == 0 { 1 } else { channels.to_u64() }
+  if ch == 1 { return interleaved.clone() }
+  let frames = interleaved.len() / ch
+  let out: Vec<f32> = []
+  for f in 0..frames {
+    let sum: f32 = 0.0f32
+    for c in 0..ch {
+      sum += interleaved[f * ch + c]
+    }
+    out.push(sum / ch.to_f32())
+  }
+  out
+}
+
+/// Linear resample of mono samples. Equal rates return a clone.
+pub fn resample_linear_i16(input: Vec<i16>, src_rate: u32, dst_rate: u32) -> Vec<i16> {
+  if input.len() == 0 || src_rate == 0 || dst_rate == 0 { return [] }
+  if src_rate == dst_rate { return input.clone() }
+  let out_len = (input.len() * dst_rate.to_u64()) / src_rate.to_u64()
+  let out: Vec<i16> = []
+  if out_len == 0 { return out }
+  let last = input.len() - 1
+  for i in 0..out_len {
+    let src_pos_num = i * src_rate.to_u64()
+    let idx = src_pos_num / dst_rate.to_u64()
+    let frac_num = src_pos_num % dst_rate.to_u64()
+    let a = if idx >= input.len() { input[last] } else { input[idx] }
+    let b_idx = if idx + 1 >= input.len() { last } else { idx + 1 }
+    let b = input[b_idx]
+    let frac = frac_num.to_f32() / dst_rate.to_f32()
+    let mixed = a.to_f32() + (b.to_f32() - a.to_f32()) * frac
+    out.push(clamp_i16(mixed.to_i32()))
+  }
+  out
+}
+
+pub fn resample_linear_f32(input: Vec<f32>, src_rate: u32, dst_rate: u32) -> Vec<f32> {
+  if input.len() == 0 || src_rate == 0 || dst_rate == 0 { return [] }
+  if src_rate == dst_rate { return input.clone() }
+  let out_len = (input.len() * dst_rate.to_u64()) / src_rate.to_u64()
+  let out: Vec<f32> = []
+  if out_len == 0 { return out }
+  let last = input.len() - 1
+  for i in 0..out_len {
+    let src_pos_num = i * src_rate.to_u64()
+    let idx = src_pos_num / dst_rate.to_u64()
+    let frac_num = src_pos_num % dst_rate.to_u64()
+    let a = if idx >= input.len() { input[last] } else { input[idx] }
+    let b_idx = if idx + 1 >= input.len() { last } else { idx + 1 }
+    let b = input[b_idx]
+    let frac = frac_num.to_f32() / dst_rate.to_f32()
+    out.push(a + (b - a) * frac)
+  }
+  out
+}
+
+/// Convert device-rate interleaved float frames to 16 kHz mono i16.
+/// Used when a caller still has the mix-format buffer; the WASAPI shim
+/// performs the same steps in C before `poll_pcm` returns.
+pub fn to_mono_16k_from_f32(interleaved: Vec<f32>, channels: u8, src_rate: u32) -> Vec<i16> {
+  let mono = downmix_f32(interleaved, channels)
+  let resampled = resample_linear_f32(mono, src_rate, TARGET_RATE)
+  let out: Vec<i16> = []
+  for s in resampled {
+    out.push(f32_to_i16(s))
+  }
+  out
+}
+
+pub fn to_mono_16k_from_i16(interleaved: Vec<i16>, channels: u8, src_rate: u32) -> Vec<i16> {
+  let mono = downmix_i16(interleaved, channels)
+  resample_linear_i16(mono, src_rate, TARGET_RATE)
+}
+
+/// Same conversion as `to_mono_16k_from_f32`, returned as a WAV for upload.
+pub fn wav_from_mix_f32(interleaved: Vec<f32>, channels: u8, src_rate: u32) -> Vec<u8> {
+  let pcm = to_mono_16k_from_f32(interleaved, channels, src_rate)
+  wav_encode(pcm, TARGET_RATE, 1)
+}
+
+pub fn i16_to_f32_mono(pcm: Vec<i16>) -> Vec<f32> {
+  let out: Vec<f32> = []
+  for s in pcm {
+    out.push(s.to_f32() / 32768.0f32)
+  }
+  out
+}
+
+fn push_u16_le(mut out: Vec<u8>, v: u16) {
+  out.push(v.to_u8())
+  out.push((v >> 8).to_u8())
+}
+
+fn push_u32_le(mut out: Vec<u8>, v: u32) {
+  out.push(v.to_u8())
+  out.push((v >> 8).to_u8())
+  out.push((v >> 16).to_u8())
+  out.push((v >> 24).to_u8())
+}
+
+fn push_ascii(mut out: Vec<u8>, text: str) {
+  // Callers pass short ASCII tags only (RIFF, WAVE, fmt, data).
+  let bytes = std.bytes.of_str(text)
+  for b in bytes {
+    out.push(b)
+  }
+}
+
+/// PCM WAV, little-endian, 16-bit samples.
+pub fn wav_encode(pcm: Vec<i16>, sample_rate: u32, channels: u8) -> Vec<u8> {
+  let ch: u16 = if channels == 0 { 1u16 } else { channels.to_u16() }
+  let rate = if sample_rate == 0 { TARGET_RATE } else { sample_rate }
+  let data_bytes = pcm.len() * 2
+  let out: Vec<u8> = []
+  push_ascii(mut out, "RIFF")
+  push_u32_le(mut out, (36 + data_bytes).to_u32())
+  push_ascii(mut out, "WAVE")
+  push_ascii(mut out, "fmt ")
+  push_u32_le(mut out, 16)
+  push_u16_le(mut out, 1)
+  push_u16_le(mut out, ch)
+  push_u32_le(mut out, rate)
+  let byte_rate = rate * ch.to_u32() * 2
+  push_u32_le(mut out, byte_rate)
+  push_u16_le(mut out, ch * 2)
+  push_u16_le(mut out, 16)
+  push_ascii(mut out, "data")
+  push_u32_le(mut out, data_bytes.to_u32())
+  for s in pcm {
+    let bits = s.to_u16()
+    push_u16_le(mut out, bits)
+  }
+  out
+}
+
+/// Split `pcm` into chunks of `chunk_len` samples. The last chunk may be shorter.
+/// `chunk_len == 0` returns the whole buffer as one chunk when it is non-empty.
+pub fn chunk_pcm(pcm: Vec<i16>, chunk_len: u64) -> Vec<Vec<i16>> {
+  let chunks: Vec<Vec<i16>> = []
+  if pcm.len() == 0 { return chunks }
+  if chunk_len == 0 {
+    chunks.push(pcm.clone())
+    return chunks
+  }
+  let i: u64 = 0
+  while i < pcm.len() {
+    let end = if i + chunk_len > pcm.len() { pcm.len() } else { i + chunk_len }
+    let piece: Vec<i16> = []
+    for j in i..end {
+      piece.push(pcm[j])
+    }
+    chunks.push(piece)
+    i = end
+  }
+  chunks
+}
+
+/// Samples in `seconds` at 16 kHz mono.
+pub fn samples_for_seconds(seconds: u64) -> u64 {
+  seconds * TARGET_RATE.to_u64()
+}
