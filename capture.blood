@@ -1,6 +1,6 @@
 namespace granola.capture
 
-/// Future audio capture layer for Windows.
+/// Future audio capture layer for Windows (WASAPI).
 ///
 /// Plan:
 /// - FFI to WASAPI for microphone + system loopback (Windows 10/11)
@@ -9,25 +9,45 @@ namespace granola.capture
 /// - Then hand chunks to a transcription backend
 ///
 /// pkg/audio currently has no device I/O, so capture must be platform FFI.
+/// Windows UI backend is experimental; full capture needs COM activation,
+/// IAudioClient::Initialize with AUDCLNT_STREAMFLAGS_LOOPBACK, and a capture loop.
 
 pub enum CaptureError {
   DeviceNotFound
   InitFailed
   Unsupported
+  ComFailed
+  BufferError
 }
 
 pub struct CaptureConfig {
   sample_rate: u32 = 16000
   channels: u8 = 1
   enable_loopback: bool = true
+  enable_mic: bool = true
+}
+
+/// Opaque handle for an active capture session (future).
+pub struct CaptureSession {
+  // will hold COM pointers / state
 }
 
 /// Placeholder. Will become an effect that provides AudioCapture.
-pub fn start(config: CaptureConfig) -> Result<(), CaptureError> {
+pub fn start(config: CaptureConfig) -> Result<CaptureSession, CaptureError> {
   // TODO: WASAPI FFI init
+  // 1. CoCreateInstance IMMDeviceEnumerator
+  // 2. GetDefaultAudioEndpoint (eRender for loopback, eCapture for mic)
+  // 3. Activate IAudioClient
+  // 4. Initialize with AUDCLNT_STREAMFLAGS_LOOPBACK for system audio
+  // 5. Get IAudioCaptureClient and start
   .Err(.Unsupported)
 }
 
-pub fn stop() {
-  // TODO
+pub fn stop(session: CaptureSession) {
+  // TODO: stop client, release COM objects
+}
+
+pub fn poll_pcm(session: CaptureSession) -> Result<Vec<i16>, CaptureError> {
+  // TODO: GetBuffer / ReleaseBuffer loop, convert to mono 16kHz PCM
+  .Err(.Unsupported)
 }
