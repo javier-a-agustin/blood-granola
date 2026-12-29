@@ -10,12 +10,12 @@ Written primarily in the [Blood](https://github.com/anomalyco/blood) programming
 
 - [x] GitHub repo + basic package manifest
 - [x] Minimal native window skeleton using `pkg/ui` (dark theme, status, buttons)
-- [x] **LLM note enhancement prototype** (OpenRouter) — now accepts notes + transcript
-- [x] Basic meeting model + in-memory history stub (saves on Stop / New)
+- [x] **LLM note enhancement prototype** (OpenRouter) — accepts notes + transcript
+- [x] Meeting model + **persistent JSON history** (`granola_history.json` via `std.sys.Fs`, load on start, save on Stop/New)
 - [ ] Proper multi-line notes editor (`v.editor` + `SharedDocument`)
 - [ ] WASAPI mic + loopback audio capture (Windows)
 - [ ] Local or API transcription
-- [ ] Persistent meeting history & chat
+- [ ] Sidebar history list + chat over meetings
 
 Windows support in Blood `pkg/ui` is **experimental** (Win32 + Direct3D 12 + DirectWrite). Audio device I/O is not in `pkg/audio` yet (it is processing-only); capture will use FFI to WASAPI.
 
@@ -45,7 +45,7 @@ Windows support in Blood `pkg/ui` is **experimental** (Win32 + Direct3D 12 + Dir
 
 5. Type rough notes (and optionally paste a transcript) in the fields, click **Enhance with AI**.
 
-The app calls OpenRouter (`openai/gpt-4o-mini` by default) and displays the structured notes. Stopping a meeting with content saves it to an in-memory history list.
+The app calls OpenRouter (`openai/gpt-4o-mini` by default) and displays the structured notes. Stopping a meeting with content (or starting a new one) saves it to `granola_history.json` in the current directory. History is loaded automatically on startup.
 
 > Blood is pre-alpha. If the HTTP or UI APIs have shifted, minor fixes may be needed. The enhancement call is synchronous (UI pauses briefly while waiting for the model).
 
@@ -64,7 +64,7 @@ Transcription (local model or API)
   ↓
 LLM enhancement (OpenRouter) → structured notes + action items
   ↓
-Meeting history (persist + chat)
+Meeting history (JSON via std.sys.Fs)
 ```
 
 ## Next implementation steps
@@ -72,7 +72,7 @@ Meeting history (persist + chat)
 1. Switch notes field to `v.editor` + `ui.SharedDocument` for real multi-line editing.
 2. Flesh out `capture.blood` with WASAPI FFI (enumerate devices, loopback + mic, PCM ring buffer).
 3. Add a transcription path (Whisper.cpp style local or OpenRouter/audio API).
-4. Persist meetings (JSON or SQLite via `pkg/bsqlite`) and add a sidebar list.
+4. Add sidebar to list and load past meetings from history.
 5. Chat over one or many meetings.
 
 ## License
