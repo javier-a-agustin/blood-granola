@@ -1,7 +1,8 @@
 Package {
   name: "granola"
-  version: "0.0.1"
+  version: "0.0.2"
   entry: "granola.main"
+  toolchain: "0.0.26"
   deps: [
     Dep {
       name: "ui"
@@ -10,15 +11,31 @@ Package {
       allow_callbacks: ["blood_ui_live_relayout_cb"]
     }
     Dep {
+      name: "ui.app"
+      source: .Blood
+      allow_ffi: true
+    }
+    Dep {
+      name: "ui.authority"
+      source: .Blood
+    }
+    Dep {
+      name: "ui.doc"
+      source: .Blood
+    }
+    Dep {
       name: "http"
       source: .Blood
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
-    // Later: audio for ring buffers once capture is ready
   ]
   grants: [
     Grant { via: ["http", "schedule"], caps: [.Clock] }
     Grant { via: ["http", "tls"], caps: [.Fs] }
     Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
   ]
+  ffi: .Some { value: Ffi {
+    symbols: ["CoInitializeEx", "CoUninitialize", "CoCreateInstance", "CoTaskMemFree"]
+    windows: Link { libs: ["ole32"] }
+  } }
 }

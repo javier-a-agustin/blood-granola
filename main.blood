@@ -1,34 +1,46 @@
 namespace granola
 
 /// Windows 11 desktop prototype for Blood Granola.
-/// Type rough notes + optional transcript, click Enhance to get structured notes via OpenRouter.
-/// Set OPENROUTER_API_KEY before running.
-
-@derive(Copy, Eq)
+/// Rough notes + transcript, optional capture/transcribe placeholders, OpenRouter enhance.
+/// Set OPENROUTER_API_KEY before running. History is saved as JSON under the app data dir.
+@derive(Eq)
 enum Msg {
   StartMeeting
   StopMeeting
   ClearNotes
   NotesChanged(str)
   TranscriptChanged(str)
+  TitleChanged(str)
   Enhance
+  TranscribePaste
   NewMeeting
+  SelectMeeting(u64)
+  DeleteSelected
+  SaveNow
+  PollCapture
 }
 
-@derive(Copy)
-struct Meeting {
-  title: str = "Untitled meeting"
-  notes: str = ""
-  transcript: str = ""
-  enhanced: str = ""
+@derive(Copy, Eq)
+enum SaveState {
+  Idle
+  Saved
+  Error
 }
 
-@derive(Copy)
 struct State {
   recording: bool = false
+  capturing: bool = false
+  transcribing: bool = false
+  enhancing: bool = false
+  save_state: SaveState = .Idle
   current: Meeting = Meeting {}
   history: Vec<Meeting> = []
+  selected: Option<u64> = .None
   status: str = "Ready — set OPENROUTER_API_KEY and click Enhance"
+  data_dir: str = ""
+  notes_doc: Option<ui.SharedDocument> = .None
+  notes_pane: Option<ui.authority.Owner> = .None
+  capture: Option<granola.capture.CaptureSession> = .None
 }
 
 @derive(std.Json)
@@ -46,11 +58,57 @@ struct Choice { message: ChoiceMsg }
 @derive(std.Json)
 struct ChatResp { choices: Vec<Choice> }
 
+fn now_ns() -> i64 needs { std.sys.Clock } {
+  std.sys.Clock.wall().ns
+}
+
+fn new_id() -> str needs { std.sys.Clock } {
+  let id = "m"
+  std.text.push_i64(mut id, now_ns())
+  id
+}
+
+fn mount_notes(text: str) -> (Option<ui.SharedDocument>, Option<ui.authority.Owner>) {
+  match ui.SharedDocument.new(ui.key("notes-doc"), text.clone(), ui.doc.HistoryLimit {}, 4) {
+    .None => (.None, .None)
+    .Some(doc) => {
+      let pane = doc.mount(ui.key("notes-pane"), 0)
+      (.Some(doc), pane)
+    }
+  }
+}
+
+fn persist(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+  if granola.store.save(s.history) {
+    s.save_state = .Saved
+  } else {
+    s.save_state = .Error
+    s.status = "Error: could not save meeting history"
+  }
+}
+
+fn upsert_current(mut s: State) needs { std.sys.Clock, std.sys.Fs, std.sys.Env } {
+  if !s.current.has_content() && s.current.id == "" { return }
+  if s.current.id == "" {
+    s.current.id = new_id()
+    s.current.created_at = now_ns()
+  }
+  s.current.updated_at = now_ns()
+  if s.current.title == "" || s.current.title == "Untitled meeting" {
+    s.current.title = s.current.display_title()
+  }
+  s.history = granola.store.upsert(move s.history, s.current.clone())
+  persist(mut s)
+}
+
 fn enhance_notes(notes: str, transcript: str, api_key: str) -> str
   needs { http.Client }
-  fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+  fails { http.ClientError, http.InvalidHeader } {
   let system = "You are an expert meeting notes assistant. Convert the rough notes and optional transcript into clean, structured meeting notes. Include: short summary, key discussion points, action items (with owners and due dates if mentioned), and open questions. Use clear markdown. Prefer the user's notes for emphasis; use the transcript for missing detail."
-  let user_content = "Rough notes:\n\n$notes\n\nTranscript (may be empty):\n\n$transcript"
+  let user_content = "Rough notes:\n\n"
+  user_content.push(notes)
+  user_content.push("\n\nTranscript (may be empty):\n\n")
+  user_content.push(transcript)
 
   let body = ChatReq {
     model: "openai/gpt-4o-mini"
@@ -68,94 +126,341 @@ fn enhance_notes(notes: str, transcript: str, api_key: str) -> str
     .with_json(body)
 
   let resp = http.Client.execute(request)?.filter_status_ok()?.json<ChatResp>()?
-  if resp.choices.len == 0 {
+  if resp.choices.len() == 0 {
     "(no response from model)"
   } else {
-    resp.choices[0].message.content
+    resp.choices[0].message.content.clone()
+  }
+}
+
+fn status_tone_save(s: State) -> ui.kit.BadgeTone {
+  match s.save_state {
+    .Saved => .Ok
+    .Error => .Danger
+    .Idle => .Neutral
   }
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
   let theme = ui.Theme.dark()
-  let root_style = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(16.0) })
+  let root_style = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(12.0) })
+  let side_style = v.style(ui.Style { bg: .Some(theme.surface), pad: ui.Insets.all(10.0), radius: 8.0 })
+  let pane_style = v.style(ui.Style { bg: .Some(theme.surface), pad: ui.Insets.all(10.0), radius: 8.0 })
+  let muted = v.style(ui.Style { color: .Some(theme.muted) })
+  let tall = ui.FieldSpec { h: ui.Sizing.Fixed { pt: 160.0 } }
+  let title_spec = ui.FieldSpec {}
 
-  v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_style }) { mut v =>
-    v.label("Blood Granola — Windows 11 prototype")
-    v.label(if s.recording { "● Recording" } else { "○ Idle" })
-    v.label(s.status)
-    v.label("Meetings in history: ${s.history.len}")
-
-    v.field("notes", "Rough notes (multi-line supported via editor in next step)", s.current.notes, ui.FieldSpec {}, |text| Msg.NotesChanged(text))
-    v.field("transcript", "Transcript (paste or future live capture)", s.current.transcript, ui.FieldSpec {}, |text| Msg.TranscriptChanged(text))
-
-    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
-      if !s.recording {
-        v.button("start", "Start meeting", .StartMeeting)
+  v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: root_style }) { mut v =>
+    v.row("top", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+      v.label("Blood Granola")
+      v.space()
+      if s.recording {
+        ui.kit.badge(mut v, "st-rec", "Recording", .Danger, .Dark)
       } else {
-        v.button("stop", "Stop meeting", .StopMeeting)
+        ui.kit.badge(mut v, "st-idle", "Idle", .Neutral, .Dark)
       }
-      v.button("clear", "Clear", .ClearNotes)
-      v.button("enhance", "Enhance with AI", .Enhance)
-      v.button("new", "New meeting", .NewMeeting)
+      if s.capturing {
+        ui.kit.badge(mut v, "st-cap", "Capturing", .Warn, .Dark)
+      }
+      if s.transcribing {
+        ui.kit.badge(mut v, "st-tr", "Transcribing", .Accent, .Dark)
+      }
+      if s.enhancing {
+        ui.kit.badge(mut v, "st-en", "Enhancing", .Accent, .Dark)
+      }
+      match s.save_state {
+        .Saved => ui.kit.badge(mut v, "st-sv", "Saved", .Ok, .Dark)
+        .Error => ui.kit.badge(mut v, "st-sv", "Save error", .Danger, .Dark)
+        .Idle => ui.kit.badge(mut v, "st-sv", "Unsaved", .Neutral, .Dark)
+      }
+    }
+    v.label_styled(s.status, muted)
+    if s.data_dir != "" {
+      v.label_styled("History: ${s.data_dir}", muted)
     }
 
-    v.label("Enhanced notes:")
-    v.label(s.current.enhanced)
+    v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+      v.col("sidebar", ui.Box { w: ui.Sizing.Fixed { pt: 240.0 }, h: .Fill, gap: 8.0, style: side_style }) { mut v =>
+        v.label("Meetings")
+        v.label_styled("${s.history.len()} saved", muted)
+        v.scroll("history", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+          if s.history.len() == 0 {
+            v.label_styled("No meetings yet", muted)
+          }
+          for i in 0..s.history.len() {
+            let m = s.history[i].clone()
+            let selected = s.selected is .Some(cur) && cur == i
+            let label = if selected { "▸ ${m.display_title()}" } else { m.display_title() }
+            v.button("meet-${i}", label, .SelectMeeting(i))
+          }
+        }
+        v.button("delete", "Delete selected", .DeleteSelected)
+      }
+
+      v.col("main", ui.Box { w: .Fill, h: .Fill, gap: 8.0 }) { mut v =>
+        v.field("title", "Meeting title", s.current.title, title_spec, { move text => Msg.TitleChanged(text) })
+
+        v.row("panes", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
+          v.col("notes-pane", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: pane_style }) { mut v =>
+            v.label("Notes")
+            v.label_styled("Multi-line editor (`v.editor` + SharedDocument). Typing still uses the field until ui.app.run routes editor input.", muted)
+            if s.notes_doc is .Some(doc) {
+              if s.notes_pane is .Some(pane) {
+                v.editor_in("notes-editor", "Notes document", .Fill, ui.Sizing.Fixed { pt: 120.0 }, ui.Font.body(), doc, pane)
+              }
+            }
+            v.field("notes", "Rough notes", s.current.notes, tall, { move text => Msg.NotesChanged(text) })
+          }
+          v.col("transcript-pane", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: pane_style }) { mut v =>
+            v.label("Transcript")
+            v.label_styled("Paste text, or Start meeting to poll the capture placeholder.", muted)
+            v.field("transcript", "Transcript", s.current.transcript, tall, { move text => Msg.TranscriptChanged(text) })
+          }
+        }
+
+        v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+          if !s.recording {
+            v.button("start", "Start meeting", .StartMeeting)
+          } else {
+            v.button("stop", "Stop meeting", .StopMeeting)
+          }
+          v.button("clear", "Clear", .ClearNotes)
+          v.button("transcribe", "Apply transcript text", .TranscribePaste)
+          v.button("enhance", "Enhance with AI", .Enhance)
+          v.button("save", "Save", .SaveNow)
+          v.button("new", "New meeting", .NewMeeting)
+        }
+
+        v.label("Enhanced notes")
+        v.scroll("enhanced", ui.Box { w: .Fill, h: ui.Sizing.Fixed { pt: 140.0 } }) { mut v =>
+          if s.current.enhanced == "" {
+            v.label_styled("Enhanced notes will appear here.", muted)
+          } else {
+            for line_i in 0..s.current.enhanced.lines().len() {
+              v.label(s.current.enhanced.lines()[line_i])
+            }
+          }
+        }
+      }
+    }
   }
 }
 
-fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
+  needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Clock } {
   match msg {
-    .StartMeeting => s.recording = true
-    .StopMeeting  => {
+    .StartMeeting => {
+      s.recording = true
+      s.transcribing = true
+      if s.current.id == "" {
+        s.current.id = new_id()
+        s.current.created_at = now_ns()
+      }
+      match granola.capture.start(granola.capture.CaptureConfig {}) {
+        .Ok(session) => {
+          s.capturing = granola.capture.is_running(session)
+          s.capture = .Some(session)
+          s.status = if granola.capture.is_windows() {
+            "Recording — WASAPI vtable capture is still a stub"
+          } else {
+            "Recording — capture stub (WASAPI is Windows-only)"
+          }
+          cmds.after(std.time.millis(400), .PollCapture)
+        }
+        .Err(_) => {
+          s.capturing = false
+          s.status = "Recording without capture (device init failed)"
+        }
+      }
+      s.transcribing = false
+    }
+    .StopMeeting => {
       s.recording = false
-      // Auto-save to history on stop if there's content
-      if s.current.notes != "" || s.current.transcript != "" {
-        s.history.push(s.current)
-        s.status = "Meeting stopped and saved to history"
+      s.capturing = false
+      match move s.capture {
+        .Some(session) => granola.capture.stop(move session)
+        .None => ()
+      }
+      s.capture = .None
+      upsert_current(mut s)
+      if s.save_state is .Saved {
+        s.status = "Meeting stopped and saved"
+      }
+    }
+    .PollCapture => {
+      if s.recording {
+        s.capturing = true
+        if s.capture is .Some(session) {
+          match granola.capture.poll_pcm(session) {
+            .Ok(pcm) => {
+              if pcm.len() > 0 {
+                s.transcribing = true
+                let chunk = granola.transcribe.from_pcm(pcm, 16000, 1)
+                s.current.transcript = granola.transcribe.append_chunk(s.current.transcript, chunk.text)
+                s.transcribing = false
+              }
+            }
+            .Err(_) => s.status = "Capture poll failed"
+          }
+        }
+        cmds.after(std.time.millis(400), .PollCapture)
+      } else {
+        s.capturing = false
       }
     }
     .ClearNotes => {
       s.current.notes = ""
       s.current.transcript = ""
       s.current.enhanced = ""
+      let mounted = mount_notes("")
+      s.notes_doc = mounted.0
+      s.notes_pane = mounted.1
       s.status = "Cleared"
+      s.save_state = .Idle
     }
-    .NotesChanged(text) => s.current.notes = text
-    .TranscriptChanged(text) => s.current.transcript = text
+    .NotesChanged(text) => {
+      s.current.notes = text
+      s.save_state = .Idle
+    }
+    .TranscriptChanged(text) => {
+      s.current.transcript = text
+      s.save_state = .Idle
+    }
+    .TitleChanged(text) => {
+      s.current.title = text
+      s.save_state = .Idle
+    }
+    .TranscribePaste => {
+      s.transcribing = true
+      let result = granola.transcribe.from_text(s.current.transcript)
+      s.current.transcript = result.text
+      s.transcribing = false
+      s.status = "Transcript normalized (${result.source})"
+    }
     .NewMeeting => {
-      if s.current.notes != "" || s.current.enhanced != "" {
-        s.history.push(s.current)
-      }
+      if s.current.has_content() { upsert_current(mut s) }
       s.current = Meeting {}
+      s.selected = .None
       s.recording = false
-      s.status = "New meeting started"
+      s.capturing = false
+      let mounted = mount_notes("")
+      s.notes_doc = mounted.0
+      s.notes_pane = mounted.1
+      s.status = "New meeting"
+      s.save_state = .Idle
+    }
+    .SelectMeeting(i) => {
+      if i < s.history.len() {
+        if s.current.has_content() { upsert_current(mut s) }
+        s.current = s.history[i].clone()
+        s.selected = .Some(i)
+        s.recording = false
+        let mounted = mount_notes(s.current.notes)
+        s.notes_doc = mounted.0
+        s.notes_pane = mounted.1
+        s.status = "Loaded ${s.current.display_title()}"
+        s.save_state = .Saved
+      }
+    }
+    .DeleteSelected => {
+      match s.selected {
+        .Some(i) => {
+          if i < s.history.len() {
+            let id = s.history[i].id.clone()
+            s.history = granola.store.remove_id(s.history.clone(), id)
+            persist(mut s)
+            s.selected = .None
+            if s.current.id == id {
+              s.current = Meeting {}
+              let mounted = mount_notes("")
+              s.notes_doc = mounted.0
+              s.notes_pane = mounted.1
+            }
+            s.status = "Deleted meeting"
+          }
+        }
+        .None => s.status = "Select a meeting to delete"
+      }
+    }
+    .SaveNow => {
+      upsert_current(mut s)
+      if s.save_state is .Saved { s.status = "Saved" }
     }
     .Enhance => {
+      s.enhancing = true
+      let cleaned = granola.transcribe.from_text(s.current.transcript)
+      s.current.transcript = cleaned.text
       match std.sys.Env.var("OPENROUTER_API_KEY") {
         .Some(key) => {
           s.status = "Enhancing with OpenRouter..."
-          match enhance_notes(s.current.notes, s.current.transcript, key) {
-            .Ok(result) => {
-              s.current.enhanced = result
-              s.status = "Enhanced"
-            }
-            .Err(e) => {
-              s.status = "Error calling OpenRouter: $e"
+          try {
+            let result = enhance_notes(s.current.notes, s.current.transcript, key)?
+            s.current.enhanced = result
+            s.status = "Enhanced"
+            upsert_current(mut s)
+          } catch {
+            http.ClientError.Request { .. } | http.ClientError.Response { .. } => {
+              s.status = "Error calling OpenRouter"
               s.current.enhanced = ""
+              s.save_state = .Error
+            }
+            http.InvalidHeader.EmptyName | http.InvalidHeader.EmptyBearerToken => {
+              s.status = "Error: invalid OpenRouter header"
+              s.current.enhanced = ""
+              s.save_state = .Error
+            }
+            http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } => {
+              s.status = "Error: invalid OpenRouter header"
+              s.current.enhanced = ""
+              s.save_state = .Error
             }
           }
         }
         .None => {
           s.status = "Error: OPENROUTER_API_KEY not set in environment"
+          s.save_state = .Error
         }
       }
+      s.enhancing = false
     }
   }
 }
 
+fn boot() -> State needs { std.sys.Fs, std.sys.Env } {
+  let dir = granola.store.data_dir()
+  let _ = granola.store.ensure_dir()
+  let (history, err) = granola.store.load()
+  let mounted = mount_notes("")
+  let status = "Ready — set OPENROUTER_API_KEY and click Enhance"
+  let save_state = SaveState.Idle
+  match err {
+    .None => {
+      if history.len() > 0 {
+        status = "Loaded ${history.len()} meetings from disk"
+        save_state = .Saved
+      }
+    }
+    .Some(.BadJson) => {
+      status = "History file was corrupt; started with an empty list"
+      save_state = .Error
+    }
+    .Some(.Io) => {
+      status = "Could not read history file; started with an empty list"
+      save_state = .Error
+    }
+  }
+  State {
+    history: history
+    status: status
+    save_state: save_state
+    data_dir: dir
+    notes_doc: mounted.0
+    notes_pane: mounted.1
+  }
+}
+
 pub fn main() -> u8 {
-  provide { ui.WindowHost, http.Client.Host, std.sys.Host } {
-    ui.app.run("Blood Granola", 1000.0, 800.0, State {}, draw, on)
+  provide { ui.WindowHost, http.Client.Host } {
+    ui.app.run("Blood Granola", 1180.0, 820.0, boot(), draw, on)
   }
 }
