@@ -1,8 +1,8 @@
 namespace granola
 
-/// Windows 11 desktop prototype for the Blood Granola meeting notepad.
-/// Type rough notes, click Enhance to send them to OpenRouter for structured notes.
-/// Set OPENROUTER_API_KEY in the environment before running.
+/// Windows 11 desktop prototype for Blood Granola.
+/// Type rough notes + optional transcript, click Enhance to get structured notes via OpenRouter.
+/// Set OPENROUTER_API_KEY before running.
 
 @derive(Copy, Eq)
 enum Msg {
@@ -10,14 +10,24 @@ enum Msg {
   StopMeeting
   ClearNotes
   NotesChanged(str)
+  TranscriptChanged(str)
   Enhance
+  NewMeeting
+}
+
+@derive(Copy)
+struct Meeting {
+  title: str = "Untitled meeting"
+  notes: str = ""
+  transcript: str = ""
+  enhanced: str = ""
 }
 
 @derive(Copy)
 struct State {
   recording: bool = false
-  notes: str = "Type rough notes here during the meeting..."
-  enhanced: str = ""
+  current: Meeting = Meeting {}
+  history: Vec<Meeting> = []
   status: str = "Ready — set OPENROUTER_API_KEY and click Enhance"
 }
 
@@ -36,11 +46,11 @@ struct Choice { message: ChoiceMsg }
 @derive(std.Json)
 struct ChatResp { choices: Vec<Choice> }
 
-fn enhance_notes(notes: str, api_key: str) -> str
+fn enhance_notes(notes: str, transcript: str, api_key: str) -> str
   needs { http.Client }
   fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
-  let system = "You are an expert meeting notes assistant. Convert the following rough notes into clean, structured meeting notes. Include a short summary, key discussion points, action items (with owners and due dates if mentioned), and any open questions. Use clear markdown formatting."
-  let user_content = "Rough notes:\n\n$notes"
+  let system = "You are an expert meeting notes assistant. Convert the rough notes and optional transcript into clean, structured meeting notes. Include: short summary, key discussion points, action items (with owners and due dates if mentioned), and open questions. Use clear markdown. Prefer the user's notes for emphasis; use the transcript for missing detail."
+  let user_content = "Rough notes:\n\n$notes\n\nTranscript (may be empty):\n\n$transcript"
 
   let body = ChatReq {
     model: "openai/gpt-4o-mini"
@@ -73,8 +83,10 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.label("Blood Granola — Windows 11 prototype")
     v.label(if s.recording { "● Recording" } else { "○ Idle" })
     v.label(s.status)
+    v.label("Meetings in history: ${s.history.len}")
 
-    v.field("notes", "Rough notes", s.notes, ui.FieldSpec {}, |text| Msg.NotesChanged(text))
+    v.field("notes", "Rough notes (multi-line supported via editor in next step)", s.current.notes, ui.FieldSpec {}, |text| Msg.NotesChanged(text))
+    v.field("transcript", "Transcript (paste or future live capture)", s.current.transcript, ui.FieldSpec {}, |text| Msg.TranscriptChanged(text))
 
     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
       if !s.recording {
@@ -82,38 +94,55 @@ fn draw(s: State, mut v: ui.View<Msg>) {
       } else {
         v.button("stop", "Stop meeting", .StopMeeting)
       }
-      v.button("clear", "Clear notes", .ClearNotes)
+      v.button("clear", "Clear", .ClearNotes)
       v.button("enhance", "Enhance with AI", .Enhance)
+      v.button("new", "New meeting", .NewMeeting)
     }
 
     v.label("Enhanced notes:")
-    v.label(s.enhanced)
+    v.label(s.current.enhanced)
   }
 }
 
 fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
   match msg {
     .StartMeeting => s.recording = true
-    .StopMeeting  => s.recording = false
-    .ClearNotes   => {
-      s.notes = ""
-      s.enhanced = ""
+    .StopMeeting  => {
+      s.recording = false
+      // Auto-save to history on stop if there's content
+      if s.current.notes != "" || s.current.transcript != "" {
+        s.history.push(s.current)
+        s.status = "Meeting stopped and saved to history"
+      }
+    }
+    .ClearNotes => {
+      s.current.notes = ""
+      s.current.transcript = ""
+      s.current.enhanced = ""
       s.status = "Cleared"
     }
-    .NotesChanged(text) => s.notes = text
+    .NotesChanged(text) => s.current.notes = text
+    .TranscriptChanged(text) => s.current.transcript = text
+    .NewMeeting => {
+      if s.current.notes != "" || s.current.enhanced != "" {
+        s.history.push(s.current)
+      }
+      s.current = Meeting {}
+      s.recording = false
+      s.status = "New meeting started"
+    }
     .Enhance => {
       match std.sys.Env.var("OPENROUTER_API_KEY") {
         .Some(key) => {
           s.status = "Enhancing with OpenRouter..."
-          // Note: the call is synchronous; UI updates after it returns.
-          match enhance_notes(s.notes, key) {
+          match enhance_notes(s.current.notes, s.current.transcript, key) {
             .Ok(result) => {
-              s.enhanced = result
+              s.current.enhanced = result
               s.status = "Enhanced"
             }
             .Err(e) => {
               s.status = "Error calling OpenRouter: $e"
-              s.enhanced = ""
+              s.current.enhanced = ""
             }
           }
         }
@@ -127,6 +156,6 @@ fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
 
 pub fn main() -> u8 {
   provide { ui.WindowHost, http.Client.Host, std.sys.Host } {
-    ui.app.run("Blood Granola", 900.0, 700.0, State {}, draw, on)
+    ui.app.run("Blood Granola", 1000.0, 800.0, State {}, draw, on)
   }
 }
