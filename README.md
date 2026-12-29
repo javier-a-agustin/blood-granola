@@ -42,7 +42,7 @@ blood test
 blood build
 ```
 
-`blood build` compiles `native/wasapi_shim.c` and `native/whisper_shim.c`. On Windows it links `ole32`.
+`blood build` compiles `native/wasapi_shim.c` and `native/whisper_shim.c`. On Windows it links `ole32`. The shim defines the WASAPI COM GUIDs itself, so `uuid.lib` is not required.
 
 Set the API key, then run:
 
@@ -84,7 +84,7 @@ clang -c -O2 native/wasapi_shim.c
 x86_64-w64-mingw32-gcc -c -O2 native/wasapi_shim.c
 ```
 
-Link `ole32` when you link a standalone object. The Blood package already does that.
+Link `ole32` when you link a standalone object. The Blood package already does that. The shim defines `CLSID_MMDeviceEnumerator`, `IID_IMMDeviceEnumerator`, `IID_IAudioClient`, and `IID_IAudioCaptureClient`, so a separate `uuid` library is unnecessary.
 
 Windows privacy settings must allow desktop apps to use the microphone. Loopback captures the default render device (speakers or headphones).
 
