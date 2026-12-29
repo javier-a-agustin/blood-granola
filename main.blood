@@ -1,8 +1,8 @@
 namespace granola
 
-/// Windows 11 desktop skeleton for the Blood Granola meeting notepad.
-/// Uses pkg/ui (experimental Win32 + D3D12 + DirectWrite backend).
-/// Audio capture, transcription and LLM enhancement come next.
+/// Windows 11 desktop prototype for the Blood Granola meeting notepad.
+/// Type rough notes, click Enhance to send them to OpenRouter for structured notes.
+/// Set OPENROUTER_API_KEY in the environment before running.
 
 @derive(Copy, Eq)
 enum Msg {
@@ -10,12 +10,59 @@ enum Msg {
   StopMeeting
   ClearNotes
   NotesChanged(str)
+  Enhance
 }
 
 @derive(Copy)
 struct State {
   recording: bool = false
   notes: str = "Type rough notes here during the meeting..."
+  enhanced: str = ""
+  status: str = "Ready — set OPENROUTER_API_KEY and click Enhance"
+}
+
+@derive(std.Json)
+struct ChatMsg { role: str, content: str }
+
+@derive(std.Json)
+struct ChatReq { model: str, messages: Vec<ChatMsg> }
+
+@derive(std.Json)
+struct ChoiceMsg { content: str }
+
+@derive(std.Json)
+struct Choice { message: ChoiceMsg }
+
+@derive(std.Json)
+struct ChatResp { choices: Vec<Choice> }
+
+fn enhance_notes(notes: str, api_key: str) -> str
+  needs { http.Client }
+  fails { http.ClientError, http.InvalidHeader, std.json.Bad } {
+  let system = "You are an expert meeting notes assistant. Convert the following rough notes into clean, structured meeting notes. Include a short summary, key discussion points, action items (with owners and due dates if mentioned), and any open questions. Use clear markdown formatting."
+  let user_content = "Rough notes:\n\n$notes"
+
+  let body = ChatReq {
+    model: "openai/gpt-4o-mini"
+    messages: [
+      ChatMsg { role: "system", content: system }
+      ChatMsg { role: "user", content: user_content }
+    ]
+  }
+
+  let request = http.ClientRequest.post("https://openrouter.ai/api/v1/chat/completions")
+    .with_header("Authorization", "Bearer $api_key")?
+    .with_header("Content-Type", "application/json")?
+    .with_header("HTTP-Referer", "https://github.com/javier-a-agustin/blood-granola")?
+    .with_header("X-Title", "Blood Granola")?
+    .with_json(body)
+
+  let resp = http.Client.execute(request)?.filter_status_ok()?.json<ChatResp>()?
+  if resp.choices.len == 0 {
+    "(no response from model)"
+  } else {
+    resp.choices[0].message.content
+  }
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
@@ -23,10 +70,10 @@ fn draw(s: State, mut v: ui.View<Msg>) {
   let root_style = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(16.0) })
 
   v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_style }) { mut v =>
-    v.label("Blood Granola — Windows 11")
+    v.label("Blood Granola — Windows 11 prototype")
     v.label(if s.recording { "● Recording" } else { "○ Idle" })
+    v.label(s.status)
 
-    // Single-line field for now; switch to v.editor / SharedDocument for multiline later
     v.field("notes", "Rough notes", s.notes, ui.FieldSpec {}, |text| Msg.NotesChanged(text))
 
     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
@@ -36,7 +83,11 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         v.button("stop", "Stop meeting", .StopMeeting)
       }
       v.button("clear", "Clear notes", .ClearNotes)
+      v.button("enhance", "Enhance with AI", .Enhance)
     }
+
+    v.label("Enhanced notes:")
+    v.label(s.enhanced)
   }
 }
 
@@ -44,13 +95,38 @@ fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
   match msg {
     .StartMeeting => s.recording = true
     .StopMeeting  => s.recording = false
-    .ClearNotes   => s.notes = ""
+    .ClearNotes   => {
+      s.notes = ""
+      s.enhanced = ""
+      s.status = "Cleared"
+    }
     .NotesChanged(text) => s.notes = text
+    .Enhance => {
+      match std.sys.Env.var("OPENROUTER_API_KEY") {
+        .Some(key) => {
+          s.status = "Enhancing with OpenRouter..."
+          // Note: the call is synchronous; UI updates after it returns.
+          match enhance_notes(s.notes, key) {
+            .Ok(result) => {
+              s.enhanced = result
+              s.status = "Enhanced"
+            }
+            .Err(e) => {
+              s.status = "Error calling OpenRouter: $e"
+              s.enhanced = ""
+            }
+          }
+        }
+        .None => {
+          s.status = "Error: OPENROUTER_API_KEY not set in environment"
+        }
+      }
+    }
   }
 }
 
 pub fn main() -> u8 {
-  provide { ui.WindowHost } {
-    ui.app.run("Blood Granola", 800.0, 600.0, State {}, draw, on)
+  provide { ui.WindowHost, http.Client.Host, std.sys.Host } {
+    ui.app.run("Blood Granola", 900.0, 700.0, State {}, draw, on)
   }
 }
