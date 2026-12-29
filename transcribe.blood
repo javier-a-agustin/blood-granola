@@ -1,14 +1,18 @@
 namespace granola.transcribe
 
-/// Placeholder transcription API.
+/// Transcription backends, tried in order:
+/// 1. Local whisper.cpp, through `native/whisper_shim.c` and the optional
+///    `granola_whisper` bridge, when `WHISPER_MODEL` points at a ggml model.
+/// 2. OpenRouter speech-to-text (`POST /api/v1/audio/transcriptions`) when
+///    `OPENROUTER_API_KEY` is set. Audio is sent as a base64 WAV.
+/// 3. The offline placeholder, which reports sample count and duration.
 ///
-/// Accepts either a PCM buffer (future WASAPI path) or already-decoded text
-/// (paste / import). A real backend (Whisper.cpp, OpenRouter audio, etc.) can
-/// replace `from_pcm` without changing callers.
+/// API keys are read from the environment and are never written to disk.
 @derive(Copy)
 pub enum TranscribeError {
   Empty
   Unsupported
+  Backend
 }
 
 pub struct TranscribeResult {
@@ -16,14 +20,30 @@ pub struct TranscribeResult {
   source: str = "placeholder"
 }
 
+@derive(std.Json)
+struct InputAudio {
+  data: str
+  format: str
+}
+
+@derive(std.Json)
+struct TranscribeReq {
+  model: str
+  input_audio: InputAudio
+  language: str
+}
+
+@derive(std.Json)
+struct TranscribeResp {
+  text: str = ""
+}
+
 /// Pass through pasted or imported transcript text.
 pub fn from_text(text: str) -> TranscribeResult {
   TranscribeResult { text: text.trim(), source: "text" }
 }
 
-/// Placeholder PCM path. Counts samples and estimates duration so the UI can
-/// show that audio arrived. Does not run a speech model.
-pub fn from_pcm(pcm: Vec<i16>, sample_rate: u32, channels: u8) -> TranscribeResult {
+fn placeholder_pcm(pcm: Vec<i16>, sample_rate: u32, channels: u8) -> TranscribeResult {
   if pcm.len() == 0 {
     return TranscribeResult { text: "", source: "pcm-empty" }
   }
@@ -41,6 +61,93 @@ pub fn from_pcm(pcm: Vec<i16>, sample_rate: u32, channels: u8) -> TranscribeResu
   TranscribeResult { text: line, source: "pcm-placeholder" }
 }
 
+/// Offline PCM path used by tests and when no backend is configured.
+pub fn from_pcm(pcm: Vec<i16>, sample_rate: u32, channels: u8) -> TranscribeResult {
+  placeholder_pcm(pcm, sample_rate, channels)
+}
+
+fn env_or_empty(name: str) -> str needs { std.sys.Env } {
+  match std.sys.Env.var(name) {
+    .Some(value) => value
+    .None => ""
+  }
+}
+
+fn try_whisper(pcm: Vec<i16>) -> Option<str> needs { std.sys.Env, Whisper } {
+  let model = env_or_empty("WHISPER_MODEL")
+  if model == "" { return .None }
+  let lib = env_or_empty("GRANOLA_WHISPER_LIB")
+  let model_bytes = std.bytes.of_str(model)
+  let lib_bytes = std.bytes.of_str(lib)
+  let opened = Whisper.whisper_open(model_bytes.view_of(), lib_bytes.view_of())
+  if opened != 0 { return .None }
+  let normalized = granola.pcm.to_mono_16k_from_i16(pcm, 1, 16000)
+  let samples = granola.pcm.i16_to_f32_mono(normalized)
+  let out = Vec.filled<u8>(8192, 0)
+  let n = Whisper.whisper_transcribe(samples.view_of(), mut out.view_of_mut())
+  let _ = Whisper.whisper_close()
+  if n <= 0 { return .None }
+  let bytes: Vec<u8> = []
+  let count = n.to_u64()
+  for i in 0..count {
+    if i < out.len() && out[i] != 0 { bytes.push(out[i]) }
+  }
+  let text = std.bytes.Bytes.from_vec(bytes).into_str_lossy()
+  .Some(text.trim())
+}
+
+fn transcribe_openrouter(pcm: Vec<i16>, api_key: str) -> str
+  needs { http.Client }
+  fails { http.ClientError, http.InvalidHeader } {
+  let normalized = granola.pcm.to_mono_16k_from_i16(pcm, 1, 16000)
+  let wav = granola.pcm.wav_encode(normalized, 16000, 1)
+  // Keep the float mix-format converter reachable for callers that still
+  // hold device frames. Capture already delivers 16 kHz mono, so this is a
+  // no-op shape check on an empty mix buffer.
+  let _ = granola.pcm.wav_from_mix_f32([], 2, 48000)
+  let b64 = std.enc.base64_str(wav.view_of(), std.enc.Base64.Standard)
+  let model = "openai/whisper-1"
+  let body = TranscribeReq {
+    model: model
+    input_audio: InputAudio { data: b64, format: "wav" }
+    language: "en"
+  }
+  let request = http.ClientRequest.post("https://openrouter.ai/api/v1/audio/transcriptions")
+    .with_header("Authorization", "Bearer $api_key")?
+    .with_header("Content-Type", "application/json")?
+    .with_header("HTTP-Referer", "https://github.com/javier-a-agustin/blood-granola")?
+    .with_header("X-Title", "Blood Granola")?
+    .with_json(body)
+  let resp = http.Client.execute(request)?.filter_status_ok()?.json<TranscribeResp>()?
+  resp.text.trim()
+}
+
+/// Transcribe a 16 kHz mono chunk. Prefers local whisper, then OpenRouter.
+/// Falls back to the placeholder when neither backend can run.
+pub fn transcribe_chunk(pcm: Vec<i16>) -> TranscribeResult
+  needs { http.Client, std.sys.Env, Whisper } {
+  if pcm.len() == 0 { return TranscribeResult { text: "", source: "pcm-empty" } }
+  match try_whisper(pcm) {
+    .Some(text) => {
+      if text != "" { return TranscribeResult { text: text, source: "whisper.cpp" } }
+    }
+    .None => ()
+  }
+  let key = env_or_empty("OPENROUTER_API_KEY")
+  if key != "" {
+    try {
+      let text = transcribe_openrouter(pcm, key)?
+      if text != "" { return TranscribeResult { text: text, source: "openrouter" } }
+      return TranscribeResult { text: "", source: "openrouter-empty" }
+    } catch {
+      http.ClientError.Request { .. } | http.ClientError.Response { .. } => return TranscribeResult { text: "", source: "openrouter-error" }
+      http.InvalidHeader.EmptyName | http.InvalidHeader.EmptyBearerToken => return TranscribeResult { text: "", source: "openrouter-error" }
+      http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } => return TranscribeResult { text: "", source: "openrouter-error" }
+    }
+  }
+  from_pcm(pcm, 16000, 1)
+}
+
 /// Append a new transcription chunk onto an existing transcript.
 pub fn append_chunk(existing: str, chunk: str) -> str {
   let piece = chunk.trim()
@@ -50,4 +157,12 @@ pub fn append_chunk(existing: str, chunk: str) -> str {
   if !out.ends_with("\n") { out.push("\n") }
   out.push(piece)
   out
+}
+
+/// Runtime loader for the optional whisper.cpp bridge.
+extern service Whisper {
+  fn whisper_open(model: [u8], lib: [u8]) -> i32 = "whisper_open"
+  fn whisper_transcribe(pcm: [f32], mut out: [u8]) -> i32 = "whisper_transcribe"
+  fn whisper_close() -> i32 = "whisper_close"
+  fn whisper_available() -> i32 = "whisper_available"
 }
