@@ -1,0 +1,49 @@
+namespace granola.store
+
+fn sample(move id: str, move title: str) -> granola.Meeting {
+  granola.Meeting { id: id, title: title, notes: "n", transcript: "t", enhanced: "", created_at: 1, updated_at: 2 }
+}
+
+test "missing history file loads empty" {
+  provide { std.sys.MemFs, std.sys.Env.Empty } {
+    let (meetings, err) = load()
+    assert meetings.len() == 0
+    assert err is .None
+  }
+}
+
+test "save then load round-trips meetings" {
+  provide { std.sys.MemFs, std.sys.Env.Empty } {
+    let meetings: Vec<granola.Meeting> = [sample("m1", "Standup")]
+    assert save(meetings)
+    let (loaded, err) = load()
+    assert err is .None
+    assert loaded.len() == 1
+    assert loaded[0].id == "m1"
+    assert loaded[0].title == "Standup"
+    assert loaded[0].notes == "n"
+  }
+}
+
+test "corrupt json loads empty with BadJson" {
+  provide { std.sys.MemFs, std.sys.Env.Empty } {
+    let _ = ensure_dir()
+    std.sys.write_text(history_path(), "{not json")?
+    let (meetings, err) = load()
+    assert meetings.len() == 0
+    assert err is .Some(.BadJson)
+  }
+}
+
+test "upsert replaces by id and remove_id drops it" {
+  let meetings: Vec<granola.Meeting> = []
+  meetings = upsert(move meetings, sample("m1", "One"))
+  meetings = upsert(move meetings, sample("m1", "Uno"))
+  assert meetings.len() == 1
+  assert meetings[0].title == "Uno"
+  meetings = upsert(move meetings, sample("m2", "Two"))
+  assert meetings.len() == 2
+  meetings = remove_id(meetings, "m1")
+  assert meetings.len() == 1
+  assert meetings[0].id == "m2"
+}
