@@ -1,15 +1,15 @@
 namespace granola
 
-/// Minimal Windows desktop skeleton for the meeting notepad.
-/// Opens a dark window with a simple notes area and status.
+/// Windows 11 desktop skeleton for the Blood Granola meeting notepad.
+/// Uses pkg/ui (experimental Win32 + D3D12 + DirectWrite backend).
 /// Audio capture, transcription and LLM enhancement come next.
 
 @derive(Copy, Eq)
 enum Msg {
-  // Placeholder messages
   StartMeeting
   StopMeeting
   ClearNotes
+  NotesChanged(str)
 }
 
 @derive(Copy)
@@ -20,21 +20,22 @@ struct State {
 
 fn draw(s: State, mut v: ui.View<Msg>) {
   let theme = ui.Theme.dark()
-  // Simple vertical layout
-  v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: 16.0 }) { mut v =>
+  let root_style = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(16.0) })
+
+  v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_style }) { mut v =>
     v.label("Blood Granola — Windows 11")
     v.label(if s.recording { "● Recording" } else { "○ Idle" })
 
-    // Notes area (text field / multi-line would go here once available)
-    v.label(s.notes)
+    // Single-line field for now; switch to v.editor / SharedDocument for multiline later
+    v.field("notes", "Rough notes", s.notes, ui.FieldSpec {}, |text| Msg.NotesChanged(text))
 
     v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
       if !s.recording {
-        v.button("start", "Start meeting", Msg.StartMeeting)
+        v.button("start", "Start meeting", .StartMeeting)
       } else {
-        v.button("stop", "Stop meeting", Msg.StopMeeting)
+        v.button("stop", "Stop meeting", .StopMeeting)
       }
-      v.button("clear", "Clear notes", Msg.ClearNotes)
+      v.button("clear", "Clear notes", .ClearNotes)
     }
   }
 }
@@ -44,11 +45,12 @@ fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     .StartMeeting => s.recording = true
     .StopMeeting  => s.recording = false
     .ClearNotes   => s.notes = ""
+    .NotesChanged(text) => s.notes = text
   }
 }
 
 pub fn main() -> u8 {
   provide { ui.WindowHost } {
-    ui.app.run("Blood Granola", 640.0, 480.0, State {}, draw, on)
+    ui.app.run("Blood Granola", 800.0, 600.0, State {}, draw, on)
   }
 }
