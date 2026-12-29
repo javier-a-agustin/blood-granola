@@ -1,14 +1,9 @@
 namespace granola.transcription
 
-/// Placeholder transcription layer.
-///
-/// Future:
-/// - Accept PCM buffers from capture (16 kHz mono i16)
-/// - Run local Whisper-style model or call an API
-/// - Emit incremental text segments
-///
-/// For now, provides a simple text pass-through and a dummy PCM-to-text stub.
-
+/// Compatibility wrapper around `granola.transcribe`.
+/// `main` landed a short placeholder in this file. The app uses
+/// `granola.transcribe`; these functions keep the older names callable.
+@derive(Copy)
 pub enum TranscriptionError {
   ModelNotLoaded
   UnsupportedFormat
@@ -20,17 +15,14 @@ pub struct TranscriptionConfig {
   use_local: bool = false
 }
 
-/// Placeholder that "transcribes" PCM by returning a note that audio was received.
-/// Real implementation will buffer, VAD, and call a model.
+/// Placeholder PCM path. Delegates to `granola.transcribe.from_pcm`.
 pub fn from_pcm(pcm: Vec<i16>, config: TranscriptionConfig) -> Result<str, TranscriptionError> {
-  if pcm.len == 0 {
-    .Ok("")
-  } else {
-    .Ok("(audio captured: ${pcm.len} samples — transcription not yet implemented)")
-  }
+  let _ = config
+  let result = granola.transcribe.from_pcm(pcm, 16000, 1)
+  .Ok(result.text)
 }
 
-/// Direct text path (for pasted transcripts or future streaming).
+/// Direct text path (pasted transcripts or future streaming).
 pub fn from_text(text: str) -> str {
-  text
+  granola.transcribe.from_text(text).text
 }

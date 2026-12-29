@@ -6,6 +6,10 @@
 *.pdb
 target/
 
+# Local meeting history fallback
+/data/
+*.tmp
+
 # OS
 .DS_Store
 Thumbs.db

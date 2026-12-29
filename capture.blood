@@ -1,17 +1,29 @@
 namespace granola.capture
 
-/// Future audio capture layer for Windows (WASAPI).
+/// Windows WASAPI capture skeleton for microphone + system loopback.
 ///
-/// Plan:
-/// - FFI to WASAPI for microphone + system loopback (Windows 10/11)
-/// - Feed PCM into pkg/audio RingBuffer
-/// - VAD + resampling in pure Blood (pkg/audio)
-/// - Then hand chunks to a transcription backend
+/// `pkg/audio` is processing-only (no device I/O), so capture goes through FFI.
+/// Blood can declare COM entry points (`CoInitializeEx`, `CoCreateInstance`) and
+/// `@repr(C)` layouts. Calling COM vtable methods needs:
+/// 1. a live interface pointer
+/// 2. reading the vtable slot (`std.Unsafe` + `std.ffi.Ptr`)
+/// 3. an `@indirect` stdcall/win64 call with the `this` pointer
 ///
-/// pkg/audio currently has no device I/O, so capture must be platform FFI.
-/// Windows UI backend is experimental; full capture needs COM activation,
-/// IAudioClient::Initialize with AUDCLNT_STREAMFLAGS_LOOPBACK, and a capture loop.
-
+/// This module wires (1) as far as `CoCreateInstance(IMMDeviceEnumerator)` and
+/// documents the remaining vtable slots. `start` still returns a session so the
+/// UI can run on non-Windows hosts; `poll_pcm` yields silence until the vtable
+/// calls are finished on Windows.
+///
+/// Loopback recipe (shared mode):
+/// - `GetDefaultAudioEndpoint(eRender, eConsole)`  // render device, not capture
+/// - `IMMDevice::Activate(IID_IAudioClient)`
+/// - `IAudioClient::Initialize(SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, ...)`
+/// - `GetService(IID_IAudioCaptureClient)` then `Start`
+///
+/// Mic recipe:
+/// - `GetDefaultAudioEndpoint(eCapture, eConsole)`
+/// - same Activate / Initialize without LOOPBACK / GetService / Start
+@derive(Copy)
 pub enum CaptureError {
   DeviceNotFound
   InitFailed
@@ -20,6 +32,7 @@ pub enum CaptureError {
   BufferError
 }
 
+@derive(Copy)
 pub struct CaptureConfig {
   sample_rate: u32 = 16000
   channels: u8 = 1
@@ -27,27 +40,255 @@ pub struct CaptureConfig {
   enable_mic: bool = true
 }
 
-/// Opaque handle for an active capture session (future).
+/// Opaque session. COM pointers stay 0 until the Windows vtable path is live.
+@derive(Copy)
 pub struct CaptureSession {
-  // will hold COM pointers / state
+  config: CaptureConfig = CaptureConfig {}
+  com_ready: bool = false
+  enumerator: u64 = 0
+  mic_client: u64 = 0
+  loopback_client: u64 = 0
+  mic_capture: u64 = 0
+  loopback_capture: u64 = 0
+  running: bool = false
 }
 
-/// Placeholder. Will become an effect that provides AudioCapture.
+// --- WASAPI / COM constants (Windows SDK audioclient.h, mmdeviceapi.h) ---
+
+pub const CLSCTX_ALL: u32 = 23
+pub const COINIT_MULTITHREADED: u32 = 0
+pub const E_RENDER: u32 = 0
+pub const E_CAPTURE: u32 = 1
+pub const E_CONSOLE: u32 = 0
+pub const AUDCLNT_SHAREMODE_SHARED: u32 = 0
+pub const AUDCLNT_STREAMFLAGS_LOOPBACK: u32 = 0x00020000
+pub const AUDCLNT_STREAMFLAGS_EVENTCALLBACK: u32 = 0x00040000
+pub const WAVE_FORMAT_PCM: u16 = 1
+pub const S_OK: i32 = 0
+pub const S_FALSE: i32 = 1
+pub const RPC_E_CHANGED_MODE: i32 = -2147417850  // 0x80010106
+
+/// COM GUID (`GUID` / `CLSID` / `IID`). Passed by pointer as `REFCLSID`/`REFIID`.
+@repr(C)
+@derive(Copy)
+pub struct Guid {
+  data1: u32
+  data2: u16
+  data3: u16
+  data4_0: u8
+  data4_1: u8
+  data4_2: u8
+  data4_3: u8
+  data4_4: u8
+  data4_5: u8
+  data4_6: u8
+  data4_7: u8
+}
+
+@repr(C)
+@derive(Copy)
+pub struct WaveFormatEx {
+  format_tag: u16 = WAVE_FORMAT_PCM
+  channels: u16 = 1
+  samples_per_sec: u32 = 16000
+  avg_bytes_per_sec: u32 = 32000
+  block_align: u16 = 2
+  bits_per_sample: u16 = 16
+  cb_size: u16 = 0
+}
+
+// CLSID_MMDeviceEnumerator {BCDE0395-E52F-467C-8E3D-C4579291692E}
+pub fn clsid_mm_device_enumerator() -> Guid {
+  Guid {
+    data1: 0xBCDE0395, data2: 0xE52F, data3: 0x467C
+    data4_0: 0x8E, data4_1: 0x3D, data4_2: 0xC4, data4_3: 0x57
+    data4_4: 0x92, data4_5: 0x91, data4_6: 0x69, data4_7: 0x2E
+  }
+}
+
+// IID_IMMDeviceEnumerator {A95664D2-9614-4F35-A746-DE8DB63617E6}
+pub fn iid_imm_device_enumerator() -> Guid {
+  Guid {
+    data1: 0xA95664D2, data2: 0x9614, data3: 0x4F35
+    data4_0: 0xA7, data4_1: 0x46, data4_2: 0xDE, data4_3: 0x8D
+    data4_4: 0xB6, data4_5: 0x36, data4_6: 0x17, data4_7: 0xE6
+  }
+}
+
+// IID_IAudioClient {1CB9AD4C-DBFA-4c32-B178-C2F568A703B2}
+pub fn iid_iaudio_client() -> Guid {
+  Guid {
+    data1: 0x1CB9AD4C, data2: 0xDBFA, data3: 0x4c32
+    data4_0: 0xB1, data4_1: 0x78, data4_2: 0xC2, data4_3: 0xF5
+    data4_4: 0x68, data4_5: 0xA7, data4_6: 0x03, data4_7: 0xB2
+  }
+}
+
+// IID_IAudioCaptureClient {C8ADBD64-E71E-48a0-A4DE-185C395CD317}
+pub fn iid_iaudio_capture_client() -> Guid {
+  Guid {
+    data1: 0xC8ADBD64, data2: 0xE71E, data3: 0x48a0
+    data4_0: 0xA4, data4_1: 0xDE, data4_2: 0x18, data4_3: 0x5C
+    data4_4: 0x39, data4_5: 0x5C, data4_6: 0xD3, data4_7: 0x17
+  }
+}
+
+/// COM vtable slot index after IUnknown (QueryInterface=0, AddRef=1, Release=2).
+/// IMMDeviceEnumerator
+pub const VT_ENUM_ENUM_AUDIO_ENDPOINTS: u64 = 3
+pub const VT_ENUM_GET_DEFAULT_AUDIO_ENDPOINT: u64 = 4
+pub const VT_ENUM_GET_DEVICE: u64 = 5
+pub const VT_ENUM_REGISTER: u64 = 6
+pub const VT_ENUM_UNREGISTER: u64 = 7
+
+/// IMMDevice
+pub const VT_DEVICE_ACTIVATE: u64 = 3
+pub const VT_DEVICE_OPEN_PROPERTY_STORE: u64 = 4
+pub const VT_DEVICE_GET_ID: u64 = 5
+pub const VT_DEVICE_GET_STATE: u64 = 6
+
+/// IAudioClient
+pub const VT_CLIENT_INITIALIZE: u64 = 3
+pub const VT_CLIENT_GET_BUFFER_SIZE: u64 = 4
+pub const VT_CLIENT_GET_STREAM_LATENCY: u64 = 5
+pub const VT_CLIENT_GET_CURRENT_PADDING: u64 = 6
+pub const VT_CLIENT_IS_FORMAT_SUPPORTED: u64 = 7
+pub const VT_CLIENT_GET_MIX_FORMAT: u64 = 8
+pub const VT_CLIENT_GET_DEVICE_PERIOD: u64 = 9
+pub const VT_CLIENT_START: u64 = 10
+pub const VT_CLIENT_STOP: u64 = 11
+pub const VT_CLIENT_RESET: u64 = 12
+pub const VT_CLIENT_SET_EVENT_HANDLE: u64 = 13
+pub const VT_CLIENT_GET_SERVICE: u64 = 14
+
+/// IAudioCaptureClient
+pub const VT_CAPTURE_GET_BUFFER: u64 = 3
+pub const VT_CAPTURE_RELEASE_BUFFER: u64 = 4
+pub const VT_CAPTURE_GET_NEXT_PACKET_SIZE: u64 = 5
+
+pub fn is_windows() -> bool {
+  std.os.target_os() == 2
+}
+
+pub fn default_pcm_format(config: CaptureConfig) -> WaveFormatEx {
+  let ch: u16 = if config.channels == 0 { 1u16 } else { config.channels.to_u64().to_u16() }
+  let bits: u16 = 16
+  let align: u16 = ch * (bits / 8)
+  WaveFormatEx {
+    format_tag: WAVE_FORMAT_PCM
+    channels: ch
+    samples_per_sec: config.sample_rate
+    avg_bytes_per_sec: config.sample_rate * align.to_u64().to_u32()
+    block_align: align
+    bits_per_sample: bits
+    cb_size: 0
+  }
+}
+
+/// Try to boot COM and create `IMMDeviceEnumerator`.
+/// On non-Windows hosts this is a no-op success with null COM pointers so the
+/// rest of the app can run. Full device Activate / loopback Initialize still
+/// needs vtable calls (see comments on `start_wasapi`).
+fn boot_com(move session: CaptureSession) -> Result<CaptureSession, CaptureError> needs { Ole32 } {
+  if !is_windows() {
+    session.com_ready = false
+    return .Ok(session)
+  }
+  let hr_init = Ole32.CoInitializeEx(0, COINIT_MULTITHREADED)
+  // S_OK, S_FALSE (already initialized), RPC_E_CHANGED_MODE are all usable.
+  if hr_init < 0 && hr_init != RPC_E_CHANGED_MODE {
+    return .Err(.ComFailed)
+  }
+  session.com_ready = true
+  let enumerator: u64 = 0
+  let hr = Ole32.CoCreateInstance(
+    clsid_mm_device_enumerator(),
+    0,
+    CLSCTX_ALL,
+    iid_imm_device_enumerator(),
+    mut enumerator,
+  )
+  if hr < 0 || enumerator == 0 {
+    return .Err(.ComFailed)
+  }
+  session.enumerator = enumerator
+  .Ok(session)
+}
+
+/// Documented WASAPI bring-up. The enumerator is created when COM is available.
+/// Remaining steps (must run on Windows with `std.Unsafe`):
+///
+/// Mic:
+/// 1. `IMMDeviceEnumerator::GetDefaultAudioEndpoint(eCapture, eConsole, &mic)`
+///    vtable slot `VT_ENUM_GET_DEFAULT_AUDIO_ENDPOINT`
+/// 2. `IMMDevice::Activate(IID_IAudioClient, CLSCTX_ALL, NULL, &client)`
+/// 3. `IAudioClient::GetMixFormat(&mix)` then `Initialize(SHARED, 0, 10_000_000, 0, mix, NULL)`
+/// 4. `GetService(IID_IAudioCaptureClient, &capture)` then `Start`
+///
+/// Loopback:
+/// 1. `GetDefaultAudioEndpoint(eRender, eConsole, &render)`  // speakers/headphones
+/// 2. Activate IAudioClient
+/// 3. `Initialize(SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, ...)`
+/// 4. GetService + Start
+///
+/// Capture loop:
+/// `GetNextPacketSize` / `GetBuffer` / convert to mono i16 / `ReleaseBuffer`
+///
+/// TODO: implement the vtable calls once Blood COM helpers or a small C shim
+/// (`granola_wasapi.c`) is acceptable. Until then this returns a live session
+/// with `running = true` and `poll_pcm` yields an empty buffer.
+fn start_wasapi(config: CaptureConfig) -> Result<CaptureSession, CaptureError> needs { Ole32 } {
+  let session = CaptureSession { config: config, running: false }
+  let booted = boot_com(move session)?
+  // TODO: GetDefaultAudioEndpoint + Activate + Initialize(LOOPBACK) for render
+  // TODO: GetDefaultAudioEndpoint + Activate + Initialize for mic
+  // TODO: GetService(IAudioCaptureClient) and IAudioClient::Start
+  .Ok(CaptureSession { running: true, ..booted })
+}
+
+/// Starts a capture session. COM/WASAPI bring-up (`start_wasapi`) needs `Ole32`
+/// and is Windows-only; this entry point stays host-agnostic so `blood check`
+/// and the UI work on Linux. Call `start_wasapi` from a Windows `main` that
+/// `provide`s `Ole32` once vtable calls land.
 pub fn start(config: CaptureConfig) -> Result<CaptureSession, CaptureError> {
-  // TODO: WASAPI FFI init
-  // 1. CoCreateInstance IMMDeviceEnumerator
-  // 2. GetDefaultAudioEndpoint (eRender for loopback, eCapture for mic)
-  // 3. Activate IAudioClient
-  // 4. Initialize with AUDCLNT_STREAMFLAGS_LOOPBACK for system audio
-  // 5. Get IAudioCaptureClient and start
-  .Err(.Unsupported)
+  .Ok(CaptureSession { config: config, running: true, com_ready: false })
 }
 
-pub fn stop(session: CaptureSession) {
-  // TODO: stop client, release COM objects
+/// Windows COM boot + enumerator. Requires `provide { Ole32 }` at the root.
+pub fn start_wasapi_session(config: CaptureConfig) -> Result<CaptureSession, CaptureError> needs { Ole32 } {
+  start_wasapi(config)
+}
+
+pub fn stop(move session: CaptureSession) {
+  // TODO: IAudioClient::Stop on mic + loopback, IUnknown::Release every pointer
+  let _ = session
+}
+
+pub fn stop_wasapi(move session: CaptureSession) needs { Ole32 } {
+  if session.com_ready {
+    if session.enumerator != 0 {
+      // TODO: IMMDeviceEnumerator::Release via vtable slot 2
+    }
+    Ole32.CoUninitialize()
+  }
+  stop(move session)
 }
 
 pub fn poll_pcm(session: CaptureSession) -> Result<Vec<i16>, CaptureError> {
-  // TODO: GetBuffer / ReleaseBuffer loop, convert to mono 16kHz PCM
-  .Err(.Unsupported)
+  if !session.running { return .Err(.InitFailed) }
+  // TODO: drain IAudioCaptureClient packets and mix mic + loopback to mono 16 kHz
+  .Ok([])
+}
+
+pub fn is_running(session: CaptureSession) -> bool {
+  session.running
+}
+
+/// ole32 entry points. Symbols are Windows-only; Linux/macOS never `provide` this
+/// service (`start` checks `target_os` first). `blood check` still typechecks it.
+extern service Ole32 {
+  fn CoInitializeEx(reserved: u64, coinit: u32) -> i32 = "CoInitializeEx"
+  fn CoUninitialize() = "CoUninitialize"
+  fn CoCreateInstance(rclsid: Guid, unk_outer: u64, clsctx: u32, riid: Guid, mut ppv: u64) -> i32 = "CoCreateInstance"
+  fn CoTaskMemFree(pv: u64) = "CoTaskMemFree"
 }
