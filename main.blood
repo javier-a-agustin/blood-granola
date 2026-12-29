@@ -1,0 +1,54 @@
+namespace granola
+
+/// Minimal Windows desktop skeleton for the meeting notepad.
+/// Opens a dark window with a simple notes area and status.
+/// Audio capture, transcription and LLM enhancement come next.
+
+@derive(Copy, Eq)
+enum Msg {
+  // Placeholder messages
+  StartMeeting
+  StopMeeting
+  ClearNotes
+}
+
+@derive(Copy)
+struct State {
+  recording: bool = false
+  notes: str = "Type rough notes here during the meeting..."
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+  let theme = ui.Theme.dark()
+  // Simple vertical layout
+  v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: 16.0 }) { mut v =>
+    v.label("Blood Granola — Windows 11")
+    v.label(if s.recording { "● Recording" } else { "○ Idle" })
+
+    // Notes area (text field / multi-line would go here once available)
+    v.label(s.notes)
+
+    v.row("actions", ui.Box { gap: 8.0 }) { mut v =>
+      if !s.recording {
+        v.button("start", "Start meeting", Msg.StartMeeting)
+      } else {
+        v.button("stop", "Stop meeting", Msg.StopMeeting)
+      }
+      v.button("clear", "Clear notes", Msg.ClearNotes)
+    }
+  }
+}
+
+fn on(mut s: State, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+  match msg {
+    .StartMeeting => s.recording = true
+    .StopMeeting  => s.recording = false
+    .ClearNotes   => s.notes = ""
+  }
+}
+
+pub fn main() -> u8 {
+  provide { ui.WindowHost } {
+    ui.app.run("Blood Granola", 640.0, 480.0, State {}, draw, on)
+  }
+}
