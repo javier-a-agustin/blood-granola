@@ -10,6 +10,10 @@ target/
 /data/
 *.tmp
 
+# Local secrets and machine settings
+.env
+.env.local
+
 # Optional whisper bridge outputs and models
 granola_whisper.dll
 libgranola_whisper.so

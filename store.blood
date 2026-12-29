@@ -21,9 +21,9 @@ pub enum StoreError {
   BadJson
 }
 
-pub fn data_dir() -> str needs { std.sys.Env } {
-  match std.sys.Env.var("BLOOD_GRANOLA_DATA") {
-    .Some(custom) => if custom != "" { return custom }
+pub fn data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+  match granola.env.lookup("BLOOD_GRANOLA_DATA") {
+    .Some(custom) => return custom
     .None => ()
   }
   match std.sys.Env.var("APPDATA") {
@@ -37,7 +37,7 @@ pub fn data_dir() -> str needs { std.sys.Env } {
   "data"
 }
 
-pub fn history_path() -> str needs { std.sys.Env } {
+pub fn history_path() -> str needs { std.sys.Env, std.sys.Fs } {
   std.path.join(data_dir(), "meetings.json")
 }
 

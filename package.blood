@@ -28,6 +28,7 @@ Package {
       source: .Blood
       caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
     }
+    Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
   ]
   grants: [
     Grant { via: ["http", "schedule"], caps: [.Clock] }

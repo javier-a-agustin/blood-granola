@@ -66,14 +66,11 @@ pub fn from_pcm(pcm: Vec<i16>, sample_rate: u32, channels: u8) -> TranscribeResu
   placeholder_pcm(pcm, sample_rate, channels)
 }
 
-fn env_or_empty(name: str) -> str needs { std.sys.Env } {
-  match std.sys.Env.var(name) {
-    .Some(value) => value
-    .None => ""
-  }
+fn env_or_empty(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
+  granola.env.lookup_or_empty(name)
 }
 
-fn try_whisper(pcm: Vec<i16>) -> Option<str> needs { std.sys.Env, Whisper } {
+fn try_whisper(pcm: Vec<i16>) -> Option<str> needs { std.sys.Env, std.sys.Fs, Whisper } {
   let model = env_or_empty("WHISPER_MODEL")
   if model == "" { return .None }
   let lib = env_or_empty("GRANOLA_WHISPER_LIB")
@@ -125,7 +122,7 @@ fn transcribe_openrouter(pcm: Vec<i16>, api_key: str) -> str
 /// Transcribe a 16 kHz mono chunk. Prefers local whisper, then OpenRouter.
 /// Falls back to the placeholder when neither backend can run.
 pub fn transcribe_chunk(pcm: Vec<i16>) -> TranscribeResult
-  needs { http.Client, std.sys.Env, Whisper } {
+  needs { http.Client, std.sys.Env, std.sys.Fs, Whisper } {
   if pcm.len() == 0 { return TranscribeResult { text: "", source: "pcm-empty" } }
   match try_whisper(pcm) {
     .Some(text) => {

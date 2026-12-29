@@ -44,14 +44,22 @@ blood build
 
 `blood build` compiles `native/wasapi_shim.c` and `native/whisper_shim.c`. On Windows it links `ole32`. The shim defines the WASAPI COM GUIDs itself, so `uuid.lib` is not required.
 
-Set the API key, then run:
+Set the API key in the shell, or copy `.env.example` to `.env` and put the key there:
+
+```powershell
+Copy-Item .env.example .env
+# edit .env and set OPENROUTER_API_KEY
+blood run
+```
 
 ```powershell
 $env:OPENROUTER_API_KEY = "sk-or-v1-your-key-here"
 blood run
 ```
 
-Optional data directory override:
+The app reads `.env`, then `.env.local`. A variable already set in the process environment wins over both files. `.env` and `.env.local` are gitignored.
+
+Optional data directory override, in the shell or in `.env`:
 
 ```powershell
 $env:BLOOD_GRANOLA_DATA = "D:\granola-data"
@@ -121,7 +129,7 @@ clang -shared -O2 native/whisper_bridge.c `
   -o granola_whisper.dll
 ```
 
-Then:
+Then set these in the shell or in `.env`:
 
 ```powershell
 $env:WHISPER_MODEL = "C:\models\ggml-base.en.bin"

@@ -2,7 +2,7 @@ namespace granola
 
 /// Windows 11 desktop prototype for Blood Granola.
 /// Rough notes + transcript, optional capture/transcribe placeholders, OpenRouter enhance.
-/// Set OPENROUTER_API_KEY before running. History is saved as JSON under the app data dir.
+/// Set OPENROUTER_API_KEY in the environment or in `.env`. History is saved as JSON under the app data dir.
 @derive(Eq)
 enum Msg {
   StartMeeting
@@ -37,7 +37,7 @@ struct State {
   current: Meeting = Meeting {}
   history: Vec<Meeting> = []
   selected: Option<u64> = .None
-  status: str = "Ready — set OPENROUTER_API_KEY and click Enhance"
+  status: str = "Ready — set OPENROUTER_API_KEY in the environment or .env and click Enhance"
   data_dir: str = ""
   notes_doc: Option<ui.SharedDocument> = .None
   notes_pane: Option<ui.authority.Owner> = .None
@@ -253,7 +253,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 }
 
 fn flush_transcript(mut s: State, force: bool)
-  needs { http.Client, std.sys.Env, granola.transcribe.Whisper } {
+  needs { http.Client, std.sys.Env, std.sys.Fs, granola.transcribe.Whisper } {
   let chunk_len = granola.pcm.samples_for_seconds(8)
   if s.pcm_pending.len() == 0 { return }
   if !force && s.pcm_pending.len() < chunk_len { return }
@@ -444,7 +444,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       s.enhancing = true
       let cleaned = granola.transcribe.from_text(s.current.transcript)
       s.current.transcript = cleaned.text
-      match std.sys.Env.var("OPENROUTER_API_KEY") {
+      match granola.env.lookup("OPENROUTER_API_KEY") {
         .Some(key) => {
           s.status = "Enhancing with OpenRouter..."
           try {
@@ -471,7 +471,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
           }
         }
         .None => {
-          s.status = "Error: OPENROUTER_API_KEY not set in environment"
+          s.status = "Error: OPENROUTER_API_KEY not set in the environment or .env"
           s.save_state = .Error
         }
       }
@@ -485,7 +485,7 @@ fn boot() -> State needs { std.sys.Fs, std.sys.Env } {
   let _ = granola.store.ensure_dir()
   let (history, err) = granola.store.load()
   let mounted = mount_notes("")
-  let status = "Ready — set OPENROUTER_API_KEY and click Enhance"
+  let status = "Ready — set OPENROUTER_API_KEY in the environment or .env and click Enhance"
   let save_state = SaveState.Idle
   match err {
     .None => {
