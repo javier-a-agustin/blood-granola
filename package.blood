@@ -38,14 +38,14 @@ Package {
   ffi: .Some { value: Ffi {
     symbols: ["wasapi_*", "whisper_*"]
     common: Link {
-      c_sources: ["native/wasapi_shim.c", "native/whisper_shim.c"]
+      c_sources: ["native/wasapi_shim.c", "native/mic_permission.c", "native/whisper_shim.c"]
       c_flags: ["-std=c11"]
     }
     linux: Link {
       libs: ["dl"]
     }
     windows: Link {
-      libs: ["ole32"]
+      libs: ["ole32", "user32"]
     }
   } }
 }

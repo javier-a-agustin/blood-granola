@@ -11,7 +11,7 @@ pub enum TranscriptionError {
 }
 
 pub struct TranscriptionConfig {
-  language: str = "en"
+  language: str = "auto"
   use_local: bool = false
 }
 

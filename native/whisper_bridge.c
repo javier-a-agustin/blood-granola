@@ -1,14 +1,8 @@
-// Optional whisper.cpp bridge. Not compiled by the default Blood build.
-// Build this into granola_whisper.dll / libgranola_whisper.so against a local
-// whisper.cpp checkout, then set GRANOLA_WHISPER_LIB and WHISPER_MODEL.
+// Optional whisper.cpp bridge. Built by scripts/setup-whisper.ps1 against the
+// vendored tree in vendor/whisper.cpp, producing granola_whisper.dll.
 //
-// Example (after building whisper.cpp):
-//   clang -shared -O2 -fPIC native/whisper_bridge.c \
-//     -I/path/to/whisper.cpp/include -I/path/to/whisper.cpp/ggml/include \
-//     -L/path/to/whisper.cpp/build -lwhisper -lggml -o libgranola_whisper.so
-//
-// Windows (clang or MinGW), producing granola_whisper.dll next to the app:
-//   clang -shared -O2 native/whisper_bridge.c -I... -lwhisper -o granola_whisper.dll
+// CPU-only. Language is "auto", "en", or "es". The model stays loaded until
+// granola_whisper_close.
 
 #include "whisper.h"
 
@@ -21,27 +15,50 @@
 #define GRANOLA_EXPORT
 #endif
 
+#ifdef __cplusplus
+extern "C" {
+#endif
+
 static struct whisper_context *g_ctx = NULL;
+static char g_model[1024];
 
 GRANOLA_EXPORT int granola_whisper_open(const char *model_path) {
+    if (!model_path || !model_path[0]) return -1;
+    if (g_ctx && strcmp(g_model, model_path) == 0) return 0;
     if (g_ctx) {
         whisper_free(g_ctx);
         g_ctx = NULL;
     }
-    if (!model_path || !model_path[0]) return -1;
-    g_ctx = whisper_init_from_file(model_path);
-    return g_ctx ? 0 : -1;
+    struct whisper_context_params cparams = whisper_context_default_params();
+    cparams.use_gpu = false;
+    g_ctx = whisper_init_from_file_with_params(model_path, cparams);
+    if (!g_ctx) {
+        g_model[0] = 0;
+        return -1;
+    }
+    size_t n = strlen(model_path);
+    if (n >= sizeof(g_model)) n = sizeof(g_model) - 1;
+    memcpy(g_model, model_path, n);
+    g_model[n] = 0;
+    return 0;
 }
 
-GRANOLA_EXPORT int granola_whisper_transcribe(const float *pcm, int n_samples, char *out, int out_cap) {
+GRANOLA_EXPORT int granola_whisper_transcribe(const float *pcm, int n_samples, const char *language, char *out, int out_cap) {
     if (!g_ctx || !pcm || n_samples <= 0 || !out || out_cap <= 1) return -1;
     struct whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     params.print_progress = 0;
     params.print_special = 0;
     params.print_realtime = 0;
     params.print_timestamps = 0;
-    params.language = "en";
+    params.translate = false;
     params.n_threads = 4;
+    if (!language || !language[0] || strcmp(language, "auto") == 0) {
+        params.language = "auto";
+        params.detect_language = false;
+    } else {
+        params.language = language;
+        params.detect_language = false;
+    }
     if (whisper_full(g_ctx, params, pcm, n_samples) != 0) return -1;
     int used = 0;
     out[0] = 0;
@@ -64,4 +81,9 @@ GRANOLA_EXPORT void granola_whisper_close(void) {
         whisper_free(g_ctx);
         g_ctx = NULL;
     }
+    g_model[0] = 0;
 }
+
+#ifdef __cplusplus
+}
+#endif

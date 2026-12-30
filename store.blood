@@ -3,8 +3,9 @@ namespace granola.store
 /// Persistent meeting history as one JSON list on disk.
 ///
 /// Layout: `<data_dir>/meetings.json`
-/// Windows: `%APPDATA%/blood-granola`
-/// Fallback: `$HOME/.blood-granola`, then `./data`
+/// Windows: `%APPDATA%/musli`
+/// Fallback: `$HOME/.musli`, then `./data`
+/// Older installs used `%APPDATA%/blood-granola` and `$HOME/.blood-granola`.
 ///
 /// `bsqlite` / `pkg/sql` would be a better long-term store (query, chat over
 /// history, concurrent writers). JSON is enough for the current prototype and
@@ -21,11 +22,31 @@ pub enum StoreError {
   BadJson
 }
 
+fn custom_data_dir() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+  match granola.env.lookup("MUSLI_DATA") {
+    .Some(custom) => return .Some(custom)
+    .None => ()
+  }
+  granola.env.lookup("BLOOD_GRANOLA_DATA")
+}
+
 pub fn data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
-  match granola.env.lookup("BLOOD_GRANOLA_DATA") {
+  match custom_data_dir() {
     .Some(custom) => return custom
     .None => ()
   }
+  match std.sys.Env.var("APPDATA") {
+    .Some(appdata) => if appdata != "" { return std.path.join(appdata, "musli") }
+    .None => ()
+  }
+  match std.sys.Env.var("HOME") {
+    .Some(home) => if home != "" { return std.path.join(home, ".musli") }
+    .None => ()
+  }
+  "data"
+}
+
+fn legacy_data_dir() -> str needs { std.sys.Env } {
   match std.sys.Env.var("APPDATA") {
     .Some(appdata) => if appdata != "" { return std.path.join(appdata, "blood-granola") }
     .None => ()
@@ -34,7 +55,7 @@ pub fn data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
     .Some(home) => if home != "" { return std.path.join(home, ".blood-granola") }
     .None => ()
   }
-  "data"
+  ""
 }
 
 pub fn history_path() -> str needs { std.sys.Env, std.sys.Fs } {
@@ -85,14 +106,7 @@ fn load_legacy() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.F
   }
 }
 
-/// Load meetings. Missing dir or missing file yields an empty list.
-/// If `meetings.json` is absent, import `granola_history.json` from the
-/// working directory (the previous prototype format).
-/// Corrupt JSON yields an empty list and `.BadJson`.
-pub fn load() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs, std.sys.Env } {
-  let path = history_path()
-  let present = std.sys.Fs.exists(path) ?? false
-  if !present { return load_legacy() }
+fn load_history_file(path: str) -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs } {
   let text = try {
     std.sys.Fs.read_text(path)?
   } catch {
@@ -106,6 +120,28 @@ pub fn load() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs, 
   } catch {
     std.json.Bad { .. } => ([], .Some(.BadJson))
   }
+}
+
+/// Load meetings. Missing dir or missing file yields an empty list.
+/// If the current `meetings.json` is absent, read the previous
+/// `blood-granola` history path, then import `granola_history.json` from
+/// the working directory (the previous prototype format).
+/// Corrupt JSON yields an empty list and `.BadJson`.
+pub fn load() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs, std.sys.Env } {
+  let path = history_path()
+  let present = std.sys.Fs.exists(path) ?? false
+  if present { return load_history_file(path) }
+  match custom_data_dir() {
+    .Some(_) => return load_legacy()
+    .None => ()
+  }
+  let legacy_dir = legacy_data_dir()
+  if legacy_dir != "" {
+    let legacy_path = std.path.join(legacy_dir, "meetings.json")
+    let legacy_present = std.sys.Fs.exists(legacy_path) ?? false
+    if legacy_present { return load_history_file(legacy_path) }
+  }
+  load_legacy()
 }
 
 pub fn save(meetings: Vec<granola.Meeting>) -> bool needs { std.sys.Fs, std.sys.Env } {

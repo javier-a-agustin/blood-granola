@@ -1,13 +1,15 @@
 namespace granola.transcribe
 
 /// Transcription backends, tried in order:
-/// 1. Local whisper.cpp, through `native/whisper_shim.c` and the optional
-///    `granola_whisper` bridge, when `WHISPER_MODEL` points at a ggml model.
+/// 1. Local whisper.cpp, through `native/whisper_shim.c` and the
+///    `granola_whisper` bridge, when a model and library are available.
 /// 2. OpenRouter speech-to-text (`POST /api/v1/audio/transcriptions`) when
 ///    `OPENROUTER_API_KEY` is set. Audio is sent as a base64 WAV.
 /// 3. The offline placeholder, which reports sample count and duration.
 ///
-/// API keys are read from the environment and are never written to disk.
+/// Language is `auto`, `en`, or `es`. The multilingual `ggml-base.bin` model
+/// is the default local model. API keys are read from the environment and
+/// are never written to disk.
 @derive(Copy)
 pub enum TranscribeError {
   Empty
@@ -30,7 +32,8 @@ struct InputAudio {
 struct TranscribeReq {
   model: str
   input_audio: InputAudio
-  language: str
+  @std.Json(omit_empty: true)
+  language: str = ""
 }
 
 @derive(std.Json)
@@ -70,19 +73,52 @@ fn env_or_empty(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
   granola.env.lookup_or_empty(name)
 }
 
-fn try_whisper(pcm: Vec<i16>) -> Option<str> needs { std.sys.Env, std.sys.Fs, Whisper } {
-  let model = env_or_empty("WHISPER_MODEL")
+fn file_present(path: str) -> bool needs { std.sys.Fs } {
+  if path == "" { return false }
+  std.sys.Fs.exists(path) ?? false
+}
+
+fn resolve_model() -> str needs { std.sys.Env, std.sys.Fs } {
+  let env = env_or_empty("WHISPER_MODEL")
+  if env != "" { return env }
+  if file_present("models/ggml-base.bin") { return "models/ggml-base.bin" }
+  if file_present("models/ggml-base.en.bin") { return "models/ggml-base.en.bin" }
+  ""
+}
+
+fn resolve_lib() -> str needs { std.sys.Env, std.sys.Fs } {
+  let env = env_or_empty("GRANOLA_WHISPER_LIB")
+  if env != "" { return env }
+  if file_present("granola_whisper.dll") { return "granola_whisper.dll" }
+  if file_present("libgranola_whisper.so") { return "libgranola_whisper.so" }
+  if file_present("libgranola_whisper.dylib") { return "libgranola_whisper.dylib" }
+  ""
+}
+
+fn normalize_language(language: str) -> str {
+  if language == "en" || language == "es" { return language.clone() }
+  "auto"
+}
+
+fn openrouter_language(language: str) -> str {
+  if language == "en" || language == "es" { return language.clone() }
+  ""
+}
+
+fn try_whisper(pcm: Vec<i16>, language: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, Whisper } {
+  let model = resolve_model()
   if model == "" { return .None }
-  let lib = env_or_empty("GRANOLA_WHISPER_LIB")
+  let lib = resolve_lib()
   let model_bytes = std.bytes.of_str(model)
   let lib_bytes = std.bytes.of_str(lib)
   let opened = Whisper.whisper_open(model_bytes.view_of(), lib_bytes.view_of())
   if opened != 0 { return .None }
   let normalized = granola.pcm.to_mono_16k_from_i16(pcm, 1, 16000)
   let samples = granola.pcm.i16_to_f32_mono(normalized)
+  let lang = normalize_language(language)
+  let lang_bytes = std.bytes.of_str(lang)
   let out = Vec.filled<u8>(8192, 0)
-  let n = Whisper.whisper_transcribe(samples.view_of(), mut out.view_of_mut())
-  let _ = Whisper.whisper_close()
+  let n = Whisper.whisper_transcribe(samples.view_of(), lang_bytes.view_of(), mut out.view_of_mut())
   if n <= 0 { return .None }
   let bytes: Vec<u8> = []
   let count = n.to_u64()
@@ -93,7 +129,12 @@ fn try_whisper(pcm: Vec<i16>) -> Option<str> needs { std.sys.Env, std.sys.Fs, Wh
   .Some(text.trim())
 }
 
-fn transcribe_openrouter(pcm: Vec<i16>, api_key: str) -> str
+/// Drop the loaded local model. Safe to call when nothing is open.
+pub fn release_local() needs { Whisper } {
+  let _ = Whisper.whisper_close()
+}
+
+fn transcribe_openrouter(pcm: Vec<i16>, api_key: str, language: str) -> str
   needs { http.Client }
   fails { http.ClientError, http.InvalidHeader } {
   let normalized = granola.pcm.to_mono_16k_from_i16(pcm, 1, 16000)
@@ -107,13 +148,13 @@ fn transcribe_openrouter(pcm: Vec<i16>, api_key: str) -> str
   let body = TranscribeReq {
     model: model
     input_audio: InputAudio { data: b64, format: "wav" }
-    language: "en"
+    language: openrouter_language(language)
   }
   let request = http.ClientRequest.post("https://openrouter.ai/api/v1/audio/transcriptions")
     .with_header("Authorization", "Bearer $api_key")?
     .with_header("Content-Type", "application/json")?
     .with_header("HTTP-Referer", "https://github.com/javier-a-agustin/blood-granola")?
-    .with_header("X-Title", "Blood Granola")?
+    .with_header("X-Title", "müsli")?
     .with_json(body)
   let resp = http.Client.execute(request)?.filter_status_ok()?.json<TranscribeResp>()?
   resp.text.trim()
@@ -121,10 +162,10 @@ fn transcribe_openrouter(pcm: Vec<i16>, api_key: str) -> str
 
 /// Transcribe a 16 kHz mono chunk. Prefers local whisper, then OpenRouter.
 /// Falls back to the placeholder when neither backend can run.
-pub fn transcribe_chunk(pcm: Vec<i16>) -> TranscribeResult
+pub fn transcribe_chunk(pcm: Vec<i16>, language: str) -> TranscribeResult
   needs { http.Client, std.sys.Env, std.sys.Fs, Whisper } {
   if pcm.len() == 0 { return TranscribeResult { text: "", source: "pcm-empty" } }
-  match try_whisper(pcm) {
+  match try_whisper(pcm, language) {
     .Some(text) => {
       if text != "" { return TranscribeResult { text: text, source: "whisper.cpp" } }
     }
@@ -133,7 +174,7 @@ pub fn transcribe_chunk(pcm: Vec<i16>) -> TranscribeResult
   let key = env_or_empty("OPENROUTER_API_KEY")
   if key != "" {
     try {
-      let text = transcribe_openrouter(pcm, key)?
+      let text = transcribe_openrouter(pcm, key, language)?
       if text != "" { return TranscribeResult { text: text, source: "openrouter" } }
       return TranscribeResult { text: "", source: "openrouter-empty" }
     } catch {
@@ -159,7 +200,7 @@ pub fn append_chunk(existing: str, chunk: str) -> str {
 /// Runtime loader for the optional whisper.cpp bridge.
 extern service Whisper {
   fn whisper_open(model: [u8], lib: [u8]) -> i32 = "whisper_open"
-  fn whisper_transcribe(pcm: [f32], mut out: [u8]) -> i32 = "whisper_transcribe"
+  fn whisper_transcribe(pcm: [f32], language: [u8], mut out: [u8]) -> i32 = "whisper_transcribe"
   fn whisper_close() -> i32 = "whisper_close"
   fn whisper_available() -> i32 = "whisper_available"
 }

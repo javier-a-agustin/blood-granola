@@ -16,9 +16,12 @@ target/
 
 # Optional whisper bridge outputs and models
 granola_whisper.dll
+granola_whisper.lib
 libgranola_whisper.so
 libgranola_whisper.dylib
 *.bin
+/models/
+vendor/whisper.cpp/build/
 
 # OS
 .DS_Store

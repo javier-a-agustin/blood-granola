@@ -35,6 +35,19 @@ test "corrupt json loads empty with BadJson" {
   }
 }
 
+test "legacy blood-granola history loads when musli history is missing" {
+  provide { std.sys.MemFs, std.sys.Env.Test } {
+    std.sys.Env.Test.set("APPDATA", "/appdata")
+    std.sys.Fs.make_dir_all("/appdata/blood-granola")?
+    std.sys.write_text("/appdata/blood-granola/meetings.json", "{\"version\":1,\"meetings\":[{\"id\":\"m1\",\"title\":\"Old path\",\"notes\":\"n\",\"transcript\":\"t\",\"enhanced\":\"\",\"created_at\":1,\"updated_at\":2}]}")?
+    let (loaded, err) = load()
+    assert err is .None
+    assert loaded.len() == 1
+    assert loaded[0].title == "Old path"
+    assert data_dir() == "/appdata/musli"
+  }
+}
+
 test "legacy granola_history.json imports when meetings.json is missing" {
   provide { std.sys.MemFs, std.sys.Env.Empty } {
     std.sys.write_text("granola_history.json", "[{\"title\":\"Old standup\",\"notes\":\"n\",\"transcript\":\"t\",\"enhanced\":\"\"}]")?

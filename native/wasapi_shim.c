@@ -1,4 +1,4 @@
-// WASAPI capture shim for blood-granola.
+// WASAPI capture shim for müsli.
 //
 // Blood FFI can call flat C functions. COM vtable calls stay in this file.
 // Output is always 16 kHz mono int16, after downmix and linear resample.
@@ -7,11 +7,13 @@
 //       3 = both, mixed by averaging when both sides have samples.
 //
 // Build (Windows), from the repo root, or let `blood build` compile this file:
-//   MSVC:   cl /nologo /c /O2 native\wasapi_shim.c
-//   clang:  clang -c -O2 native/wasapi_shim.c -lole32
-//   MinGW:  x86_64-w64-mingw32-gcc -c -O2 native/wasapi_shim.c
-// Link ole32. The Blood manifest lists this source under ffi.common.c_sources
-// and links ole32 on Windows.
+//   MSVC:   cl /nologo /c /O2 native\wasapi_shim.c native\mic_permission.c
+//   clang:  clang -c -O2 native/wasapi_shim.c native/mic_permission.c
+//   MinGW:  x86_64-w64-mingw32-gcc -c -O2 native/wasapi_shim.c native/mic_permission.c
+// Link ole32 and user32. The Blood manifest lists these sources under
+// ffi.common.c_sources and links ole32 plus user32 on Windows.
+// Opening the microphone first calls wasapi_request_mic so Windows can show
+// the consent prompt.
 //
 // Non-Windows builds compile the stub at the bottom so Linux check/build work.
 
@@ -27,7 +29,8 @@ enum {
     WASAPI_ERR_COM = -3,
     WASAPI_ERR_DEVICE = -4,
     WASAPI_ERR_INIT = -5,
-    WASAPI_ERR_NOT_OPEN = -6
+    WASAPI_ERR_NOT_OPEN = -6,
+    WASAPI_ERR_DENIED = -7
 };
 
 #define OUT_RATE 16000
@@ -307,22 +310,30 @@ static int open_stream(Stream *s, EDataFlow flow, int loopback) {
         s->mix,
         NULL
     );
-    if (FAILED(hr)) return WASAPI_ERR_INIT;
+    if (FAILED(hr)) return hr == E_ACCESSDENIED ? WASAPI_ERR_DENIED : WASAPI_ERR_INIT;
     hr = IAudioClient_GetService(s->client, &IID_IAudioCaptureClient, (void **)&s->capture);
     if (FAILED(hr) || !s->capture) return WASAPI_ERR_INIT;
     hr = IAudioClient_Start(s->client);
-    if (FAILED(hr)) return WASAPI_ERR_INIT;
+    if (FAILED(hr)) return hr == E_ACCESSDENIED ? WASAPI_ERR_DENIED : WASAPI_ERR_INIT;
     s->open = 1;
     return WASAPI_OK;
 }
 
 int32_t wasapi_close(void);
+int32_t wasapi_request_mic(void);
 
 int32_t wasapi_open(int32_t mode) {
     wasapi_close();
     if (mode < 1 || mode > 3) {
         g_last = WASAPI_ERR_ARG;
         return g_last;
+    }
+    int want_mic = (mode == 1 || mode == 3);
+    int want_loop = (mode == 2 || mode == 3);
+    int mic_denied = 0;
+    if (want_mic) {
+        int perm = wasapi_request_mic();
+        if (perm == WASAPI_ERR_DENIED) mic_denied = 1;
     }
     HRESULT hr = CoInitializeEx(NULL, COINIT_MULTITHREADED);
     if (FAILED(hr) && hr != RPC_E_CHANGED_MODE && hr != S_FALSE) {
@@ -343,11 +354,10 @@ int32_t wasapi_open(int32_t mode) {
         return g_last;
     }
     g_mode = mode;
-    int want_mic = (mode == 1 || mode == 3);
-    int want_loop = (mode == 2 || mode == 3);
     int mic_rc = WASAPI_OK;
     int loop_rc = WASAPI_OK;
-    if (want_mic) mic_rc = open_stream(&g_mic, eCapture, 0);
+    if (want_mic && !mic_denied) mic_rc = open_stream(&g_mic, eCapture, 0);
+    if (want_mic && mic_denied) mic_rc = WASAPI_ERR_DENIED;
     if (want_loop) loop_rc = open_stream(&g_loop, eRender, 1);
     int mic_ok = !want_mic || mic_rc == WASAPI_OK;
     int loop_ok = !want_loop || loop_rc == WASAPI_OK;

@@ -18,11 +18,10 @@ pub fn Meeting.has_content(m: Meeting) -> bool {
 }
 
 pub fn Meeting.display_title(m: Meeting) -> str {
-  if m.title != "" && m.title != "Untitled meeting" { return m.title.clone() }
+  if m.title != "" && m.title != "Untitled meeting" && m.title != m.id { return m.title.clone() }
   if m.notes != "" {
     let lines = m.notes.lines()
     if lines.len() > 0 && lines[0] != "" { return lines[0].clone() }
   }
-  if m.id != "" { return m.id.clone() }
   "Untitled meeting"
 }

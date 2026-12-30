@@ -17,6 +17,8 @@ namespace granola.capture
 /// The same conversion is implemented and tested in `granola.pcm`.
 ///
 /// One capture session at a time. `mode` 1 = mic, 2 = loopback, 3 = both.
+/// Opening the microphone first asks Windows for access, which can show the
+/// system consent prompt. Loopback does not use the microphone permission.
 @derive(Copy)
 pub enum CaptureError {
   DeviceNotFound
@@ -25,6 +27,7 @@ pub enum CaptureError {
   ComFailed
   BufferError
   NotOpen
+  AccessDenied
 }
 
 @derive(Copy, Eq)
@@ -85,6 +88,7 @@ fn map_open(rc: i32) -> Result<bool, CaptureError> {
   if rc == -2 { return .Err(.Unsupported) }
   if rc == -3 { return .Err(.ComFailed) }
   if rc == -4 { return .Err(.DeviceNotFound) }
+  if rc == -7 { return .Err(.AccessDenied) }
   .Err(.InitFailed)
 }
 
