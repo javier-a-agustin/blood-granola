@@ -1,5 +1,6 @@
 # Blood
 .blood/
+/granola
 *.exe
 *.dll
 *.obj

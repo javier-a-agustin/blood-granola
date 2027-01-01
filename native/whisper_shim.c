@@ -101,6 +101,7 @@ int32_t whisper_open(const uint8_t *model, size_t model_len, const uint8_t *lib,
 #elif defined(__APPLE__)
         candidates[n++] = "libgranola_whisper.dylib";
 #else
+        candidates[n++] = "./libgranola_whisper.so";
         candidates[n++] = "libgranola_whisper.so";
 #endif
         for (int i = 0; i < n; i++) {

@@ -47,7 +47,8 @@ Package {
       c_flags: ["-std=c11"]
     }
     linux: Link {
-      libs: ["dl"]
+      c_sources: ["native/linux_capture.c"]
+      libs: ["dl", "pthread"]
     }
     windows: Link {
       libs: ["ole32", "user32"]

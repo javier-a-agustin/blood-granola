@@ -1,23 +1,26 @@
 namespace granola.capture
 
-/// Windows WASAPI capture.
+/// Cross-platform audio capture (Windows WASAPI + Linux PulseAudio/PipeWire).
 ///
-/// Blood FFI calls a flat C API in `native/wasapi_shim.c`. That shim owns the
-/// COM vtables:
-/// - `CoInitializeEx` / `CoCreateInstance(CLSID_MMDeviceEnumerator)`
-/// - `IMMDeviceEnumerator::GetDefaultAudioEndpoint`
-/// - `IMMDevice::Activate(IAudioClient)`
-/// - `IAudioClient::GetMixFormat` + `Initialize`
-/// - microphone: `eCapture`, shared mode, no loopback flag
-/// - system audio: `eRender` default device + `AUDCLNT_STREAMFLAGS_LOOPBACK`
-/// - `IAudioCaptureClient::GetBuffer` / `ReleaseBuffer`
+/// Blood FFI calls a flat C API in `native/wasapi_shim.c`:
+/// - On Windows, `native/wasapi_shim.c` owns the COM vtables:
+///   - `CoInitializeEx` / `CoCreateInstance(CLSID_MMDeviceEnumerator)`
+///   - `IMMDeviceEnumerator::GetDefaultAudioEndpoint`
+///   - `IMMDevice::Activate(IAudioClient)`
+///   - `IAudioClient::GetMixFormat` + `Initialize`
+///   - microphone: `eCapture`, shared mode, no loopback flag
+///   - system audio: `eRender` default device + `AUDCLNT_STREAMFLAGS_LOOPBACK`
+///   - `IAudioCaptureClient::GetBuffer` / `ReleaseBuffer`
+/// - On Linux, `native/wasapi_shim.c` delegates to `native/linux_capture.c`,
+///   which loads `libpulse-simple.so.0` via `dlopen` and records from
+///   `@DEFAULT_SOURCE@` (mic) and `@DEFAULT_MONITOR@` (system audio).
 ///
-/// `poll_pcm` returns 16 kHz mono int16. The shim downmixes the device mix
-/// format (often 48 kHz float32 stereo) and resamples with linear interpolation.
-/// The same conversion is implemented and tested in `granola.pcm`.
+/// `poll_pcm` returns 16 kHz mono int16. The native backend handles device
+/// format downmixing and resampling to 16 kHz mono. The same conversion is
+/// implemented and tested in `granola.pcm`.
 ///
 /// One capture session at a time. `mode` 1 = mic, 2 = loopback, 3 = both.
-/// Opening the microphone first asks Windows for access, which can show the
+/// On Windows, opening the microphone first asks for access, which can show the
 /// system consent prompt. Loopback does not use the microphone permission.
 @derive(Copy)
 pub enum CaptureError {
@@ -56,6 +59,10 @@ pub const AUDCLNT_STREAMFLAGS_LOOPBACK: u32 = 0x00020000
 
 pub fn is_windows() -> bool {
   std.os.target_os() == 2
+}
+
+pub fn is_linux() -> bool {
+  std.os.target() is .Linux
 }
 
 pub fn source_mode(source: CaptureSource) -> i32 {
