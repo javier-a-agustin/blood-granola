@@ -201,7 +201,28 @@ fn draw_wrapped(mut v: ui.View<Msg>, prefix: str, text: str, style: ui.StyleId) 
   }
 }
 
+fn draw_action_buttons(s: State, mut v: ui.View<Msg>) {
+  if !s.recording {
+    ui.kit.button(mut v, "start", "Start meeting", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .StartMeeting)
+  } else {
+    ui.kit.button(mut v, "stop", "Stop meeting", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .StopMeeting)
+  }
+  ui.kit.button(mut v, "enhance", "Enhance", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, .Enhance)
+  ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, .SaveNow)
+  ui.kit.button(mut v, "new", "New", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .NewMeeting)
+}
+
+fn draw_capture_controls(s: State, mut v: ui.View<Msg>, compact: bool) {
+  let lang_w = if compact { 156.0 } else { 168.0 }
+  let src_w = if compact { 204.0 } else { 220.0 }
+  ui.kit.segments(mut v, "language", ["Auto", "EN", "ES"], language_index(s.language), lang_w, .Dark, { i => Msg.SetLanguage(i) })
+  ui.kit.segments(mut v, "source", ["Mic", "System", "Both"], source_index(s.source), src_w, .Dark, { i => Msg.SetSource(i) })
+}
+
 fn draw(s: State, mut v: ui.View<Msg>) {
+  let vw = v.width()
+  let compact = vw < 1120.0
+  let sidebar_w = if vw < 900.0 { 200.0 } else { 248.0 }
   let theme = ui.Theme.dark()
   let root_style = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(16.0) })
   let side_style = v.style(ui.Style { bg: .Some(theme.surface), pad: ui.Insets.all(12.0), radius: 10.0 })
@@ -241,7 +262,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     v.label_styled(s.status, muted)
 
     v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-      v.col("sidebar", ui.Box { w: ui.Sizing.Fixed { pt: 248.0 }, h: .Fill, gap: 10.0, style: side_style }) { mut v =>
+      v.col("sidebar", ui.Box { w: ui.Sizing.Fixed { pt: sidebar_w }, h: .Fill, gap: 10.0, style: side_style }) { mut v =>
         ui.kit.button(mut v, "new-side", "New meeting", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, .Dark, .NewMeeting)
         v.label_styled("Meetings", muted)
         v.scroll("history", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
@@ -303,18 +324,21 @@ fn draw(s: State, mut v: ui.View<Msg>) {
           }
         }
 
-        v.row("actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-          if !s.recording {
-            ui.kit.button(mut v, "start", "Start meeting", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .StartMeeting)
-          } else {
-            ui.kit.button(mut v, "stop", "Stop meeting", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .StopMeeting)
+        if compact {
+          v.col("actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.row("actions-primary", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+              draw_action_buttons(s, mut v)
+            }
+            v.row("actions-controls", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+              draw_capture_controls(s, mut v, true)
+            }
           }
-          ui.kit.button(mut v, "enhance", "Enhance", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, .Enhance)
-          ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, .SaveNow)
-          ui.kit.button(mut v, "new", "New", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .NewMeeting)
-          v.space()
-          ui.kit.segments(mut v, "language", ["Auto", "EN", "ES"], language_index(s.language), 168.0, .Dark, { i => Msg.SetLanguage(i) })
-          ui.kit.segments(mut v, "source", ["Mic", "System", "Both"], source_index(s.source), 220.0, .Dark, { i => Msg.SetSource(i) })
+        } else {
+          v.row("actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            draw_action_buttons(s, mut v)
+            v.space()
+            draw_capture_controls(s, mut v, false)
+          }
         }
       }
     }
@@ -378,7 +402,11 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
         .Err(.Unsupported) => {
           s.capturing = false
-          s.status = "Recording notes only — WASAPI capture needs Windows"
+          s.status = if granola.capture.is_linux() {
+            "Recording notes only — libpulse-simple.so.0 (PipeWire/PulseAudio) not found"
+          } else {
+            "Recording notes only — audio capture unavailable on this platform"
+          }
         }
         .Err(.AccessDenied) => {
           s.capturing = false
