@@ -1,0 +1,254 @@
+namespace granola.enhance
+
+/// Enhance backend and model choice, plus the chat call used by both paths.
+///
+/// OpenRouter models:
+/// - paid: `openai/gpt-4o-mini`
+/// - free: `google/gemma-4-31b-it:free`
+///
+/// Local models, served by `tools/llama/llama-server.exe`:
+/// - Qwen 3B: Qwen2.5-3B-Instruct Q4_K_M. Qwen3 has no 3B instruct size.
+/// - Qwen 4B: Qwen3-4B-Instruct-2507 Q4_K_M
+pub const LOCAL_PORT: i32 = 18765
+pub const LOCAL_SERVER: str = "tools/llama/llama-server.exe"
+pub const QWEN3B_FILE: str = "models/qwen2.5-3b-instruct-q4_k_m.gguf"
+pub const QWEN4B_FILE: str = "models/qwen3-4b-instruct-q4_k_m.gguf"
+
+@derive(std.Json)
+pub struct Prefs {
+  backend: str = "openrouter"
+  openrouter_model: str = "paid"
+  local_model: str = "qwen3b"
+}
+
+@derive(std.Json)
+struct ChatMsg { role: str, content: str }
+
+@derive(std.Json)
+struct ChatReq { model: str, messages: Vec<ChatMsg> }
+
+@derive(std.Json)
+struct ChoiceMsg { content: str }
+
+@derive(std.Json)
+struct Choice { message: ChoiceMsg }
+
+@derive(std.Json)
+struct ChatResp { choices: Vec<Choice> }
+
+extern service Llm {
+  fn llm_start(exe: [u8], model: [u8], port: i32) -> i32 = "llm_start"
+  fn llm_stop() -> i32 = "llm_stop"
+  fn llm_alive() -> i32 = "llm_alive"
+}
+
+pub fn default_prefs() -> Prefs {
+  Prefs {}
+}
+
+pub fn normalize_backend(value: str) -> str {
+  if value == "local" { "local" } else { "openrouter" }
+}
+
+pub fn normalize_openrouter_model(value: str) -> str {
+  if value == "free" { "free" } else { "paid" }
+}
+
+pub fn normalize_local_model(value: str) -> str {
+  if value == "qwen4b" { "qwen4b" } else { "qwen3b" }
+}
+
+pub fn normalize(move prefs: Prefs) -> Prefs {
+  Prefs {
+    backend: normalize_backend(prefs.backend)
+    openrouter_model: normalize_openrouter_model(prefs.openrouter_model)
+    local_model: normalize_local_model(prefs.local_model)
+  }
+}
+
+pub fn backend_index(backend: str) -> u64 {
+  if backend == "local" { 1 } else { 0 }
+}
+
+pub fn backend_from_index(i: u64) -> str {
+  if i == 1 { "local" } else { "openrouter" }
+}
+
+pub fn openrouter_index(choice: str) -> u64 {
+  if choice == "free" { 1 } else { 0 }
+}
+
+pub fn openrouter_from_index(i: u64) -> str {
+  if i == 1 { "free" } else { "paid" }
+}
+
+pub fn local_index(choice: str) -> u64 {
+  if choice == "qwen4b" { 1 } else { 0 }
+}
+
+pub fn local_from_index(i: u64) -> str {
+  if i == 1 { "qwen4b" } else { "qwen3b" }
+}
+
+pub fn openrouter_model_id(choice: str) -> str {
+  if normalize_openrouter_model(choice) == "free" {
+    "google/gemma-4-31b-it:free"
+  } else {
+    "openai/gpt-4o-mini"
+  }
+}
+
+pub fn local_model_file(choice: str) -> str {
+  if normalize_local_model(choice) == "qwen4b" { QWEN4B_FILE } else { QWEN3B_FILE }
+}
+
+pub fn choice_label(prefs: Prefs) -> str {
+  if prefs.backend == "local" {
+    if prefs.local_model == "qwen4b" { "Local Qwen 4B" } else { "Local Qwen 3B" }
+  } else if prefs.openrouter_model == "free" {
+    "OpenRouter Gemma 4 free"
+  } else {
+    "OpenRouter GPT-4o mini"
+  }
+}
+
+fn prefs_path() -> str needs { std.sys.Env, std.sys.Fs } {
+  std.path.join(granola.store.data_dir(), "enhance.json")
+}
+
+pub fn load_prefs() -> Prefs needs { std.sys.Fs, std.sys.Env } {
+  let path = prefs_path()
+  let present = std.sys.Fs.exists(path) ?? false
+  if !present { return default_prefs() }
+  try {
+    let text = std.sys.Fs.read_text(path)?
+    normalize(std.json.decode<Prefs>(text)?)
+  } catch {
+    std.sys.IoError { .. } => default_prefs()
+    std.Malformed { .. } => default_prefs()
+    std.json.Bad { .. } => default_prefs()
+  }
+}
+
+pub fn save_prefs(prefs: Prefs) -> bool needs { std.sys.Fs, std.sys.Env } {
+  if !granola.store.ensure_dir() { return false }
+  let clean = normalize(prefs.clone())
+  let encoded = std.json.encode<Prefs>(clean)
+  try {
+    std.sys.write_text(prefs_path(), encoded)?
+    true
+  } catch {
+    std.sys.IoError { .. } => false
+  }
+}
+
+fn file_present(path: str) -> bool needs { std.sys.Fs } {
+  if path == "" { return false }
+  std.sys.Fs.exists(path) ?? false
+}
+
+fn enhance_timeout() -> http.ClientTimeout {
+  http.ClientTimeout.streaming()
+}
+
+fn health_timeout() -> http.ClientTimeout {
+  http.ClientTimeout { connect_ms: 1000, headers_ms: 1000, total_ms: 2000, idle_ms: 1000 }
+}
+
+fn local_url(path: str) -> str {
+  let url = "http://127.0.0.1:"
+  std.text.push_i64(mut url, LOCAL_PORT.to_i64())
+  url.push(path)
+  url
+}
+
+fn local_healthy() -> bool needs { http.Client } {
+  try {
+    let resp = http.Client.execute(
+      http.ClientRequest.get(local_url("/health")).with_timeout(health_timeout())
+    )?
+    resp.is_ok()
+  } catch {
+    http.ClientError.Request { .. } | http.ClientError.Response { .. } => false
+  }
+}
+
+fn wait_until(want_healthy: bool) -> bool needs { http.Client, std.sys.Clock } {
+  for _ in 0..90 {
+    if local_healthy() == want_healthy { return true }
+    std.time.sleep(std.time.millis(500))
+  }
+  local_healthy() == want_healthy
+}
+
+/// Start llama-server for the chosen local model and wait until `/health` is ok.
+pub fn ensure_local(choice: str) -> str needs { http.Client, std.sys.Fs, std.sys.Clock, Llm } {
+  let exe = LOCAL_SERVER
+  let model = local_model_file(choice)
+  if !file_present(exe) { return "missing-runtime" }
+  if !file_present(model) { return "missing-model" }
+  let exe_bytes = std.bytes.of_str(exe)
+  let model_bytes = std.bytes.of_str(model)
+  let started = Llm.llm_start(exe_bytes.view_of(), model_bytes.view_of(), LOCAL_PORT)
+  if started != 0 { return "start-failed" }
+  if wait_until(true) { "ready" } else { "not-ready" }
+}
+
+pub fn stop_local() needs { Llm } {
+  let _ = Llm.llm_stop()
+}
+
+fn chat(url: str, model: str, notes: str, transcript: str, api_key: Option<str>) -> str
+  needs { http.Client }
+  fails { http.ClientError, http.InvalidHeader } {
+  let system = "You are an expert meeting notes assistant. Convert the rough notes and optional transcript into clean, structured meeting notes. Include: short summary, key discussion points, action items (with owners and due dates if mentioned), and open questions. Use clear markdown. Write the notes in the same language as the meeting, Spanish or English. Prefer the user's notes for emphasis; use the transcript for missing detail."
+  let user_content = "Rough notes:\n\n"
+  user_content.push(notes)
+  user_content.push("\n\nTranscript (may be empty):\n\n")
+  user_content.push(transcript)
+
+  let body = ChatReq {
+    model: model.clone()
+    messages: [
+      ChatMsg { role: "system", content: system }
+      ChatMsg { role: "user", content: user_content }
+    ]
+  }
+
+  let request = http.ClientRequest.post(url)
+    .with_header("Content-Type", "application/json")?
+    .with_header("HTTP-Referer", "https://github.com/javier-a-agustin/blood-granola")?
+    .with_header("X-Title", "müsli")?
+    .with_timeout(enhance_timeout())
+    .with_json(body)
+
+  let authed = match api_key {
+    .Some(key) => request.with_header("Authorization", "Bearer $key")?
+    .None => request
+  }
+
+  let resp = http.Client.execute(authed)?.filter_status_ok()?.json<ChatResp>()?
+  if resp.choices.len() == 0 {
+    "(no response from model)"
+  } else {
+    resp.choices[0].message.content.clone()
+  }
+}
+
+pub fn enhance_openrouter(notes: str, transcript: str, choice: str, api_key: str) -> str
+  needs { http.Client }
+  fails { http.ClientError, http.InvalidHeader } {
+  chat(
+    "https://openrouter.ai/api/v1/chat/completions",
+    openrouter_model_id(choice),
+    notes,
+    transcript,
+    .Some(api_key.clone())
+  )?
+}
+
+pub fn enhance_local(notes: str, transcript: str) -> str
+  needs { http.Client }
+  fails { http.ClientError, http.InvalidHeader } {
+  chat(local_url("/v1/chat/completions"), "local", notes, transcript, .None)?
+}

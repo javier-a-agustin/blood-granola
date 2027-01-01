@@ -1,0 +1,33 @@
+namespace granola.enhance
+
+test "openrouter paid and free map to the live model ids" {
+  assert openrouter_model_id("paid") == "openai/gpt-4o-mini"
+  assert openrouter_model_id("free") == "google/gemma-4-31b-it:free"
+  assert openrouter_model_id("unknown") == "openai/gpt-4o-mini"
+}
+
+test "local choices map to the qwen gguf files" {
+  assert local_model_file("qwen3b") == "models/qwen2.5-3b-instruct-q4_k_m.gguf"
+  assert local_model_file("qwen4b") == "models/qwen3-4b-instruct-q4_k_m.gguf"
+}
+
+test "prefs round-trip through the data dir" {
+  provide { std.sys.MemFs, std.sys.Env.Empty } {
+    let prefs = Prefs { backend: "local", openrouter_model: "free", local_model: "qwen4b" }
+    assert save_prefs(prefs)
+    let loaded = load_prefs()
+    assert loaded.backend == "local"
+    assert loaded.openrouter_model == "free"
+    assert loaded.local_model == "qwen4b"
+    assert choice_label(loaded) == "Local Qwen 4B"
+  }
+}
+
+test "missing prefs file uses openrouter gpt-4o mini" {
+  provide { std.sys.MemFs, std.sys.Env.Empty } {
+    let loaded = load_prefs()
+    assert loaded.backend == "openrouter"
+    assert loaded.openrouter_model == "paid"
+    assert choice_label(loaded) == "OpenRouter GPT-4o mini"
+  }
+}

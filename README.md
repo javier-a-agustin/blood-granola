@@ -14,7 +14,7 @@ Written primarily in the [Blood](https://github.com/anomalyco/blood) programming
 - [x] Notepad-first notes, with Transcript and Enhanced tabs
 - [x] Status: recording while live, plus saved / save error
 - [x] Capture source as Mic / System / Both
-- [x] LLM note enhancement (OpenRouter) from notes + transcript
+- [x] LLM note enhancement from notes + transcript, with a UI choice of OpenRouter or a local Qwen model
 - [x] Persistent meeting history as JSON via `std.sys.Fs`
 - [x] WASAPI capture through `native/wasapi_shim.c`: mic, system loopback, or both, returned as 16 kHz mono int16
 - [x] Transcription: local whisper.cpp (`base`, Auto / English / Spanish), otherwise OpenRouter `/api/v1/audio/transcriptions`, otherwise the offline placeholder
@@ -29,7 +29,8 @@ The WASAPI path compiles. Local Whisper has been run on this machine with the mu
 - Windows 11 (x86-64) for capture and the desktop window
 - Blood 0.0.26 (`blood` on `PATH`)
 - Windows SDK and a C compiler Blood can invoke (Clang 16+, plus MSVC Build Tools / `lld-link` on Windows)
-- OpenRouter API key for enhancement, and for transcription when local Whisper is not set up
+- OpenRouter API key, saved from Settings, for OpenRouter enhancement and for transcription when local Whisper is not set up
+- For local Enhance: run `scripts/setup-llm.ps1` once to download llama-server and the Qwen 3B / 4B models
 - Git submodules: `vendor/whisper.cpp` is pinned in this repo
 - CMake, from Visual Studio Build Tools, to build the local Whisper bridge
 
@@ -60,20 +61,13 @@ bash scripts/setup-whisper.sh
 
 `blood build` compiles `native/wasapi_shim.c`, `native/mic_permission.c`, and `native/whisper_shim.c`. On Windows it links `ole32` and `user32`. The shim defines the WASAPI COM GUIDs itself, so `uuid.lib` is not required.
 
-Set the API key in the shell, or copy `.env.example` to `.env` and put the key there:
+Save the OpenRouter API key from the app: open **Settings**, paste the key, and choose **Save key**. The key is stored as `openrouter.key` in the müsli data directory. It is not read from `.env`, and it is not written into `meetings.json`. After save, the field is cleared and the window shows **Key saved**. **Clear key** removes the saved file.
 
 ```powershell
-Copy-Item .env.example .env
-# edit .env and set OPENROUTER_API_KEY
 blood run
 ```
 
-```powershell
-$env:OPENROUTER_API_KEY = "sk-or-v1-your-key-here"
-blood run
-```
-
-The app reads `.env`, then `.env.local`. A variable already set in the process environment wins over both files. `.env` and `.env.local` are gitignored.
+`.env` is still used for optional machine settings. The app reads `.env`, then `.env.local`. A variable already set in the process environment wins over both files. `.env` and `.env.local` are gitignored.
 
 Optional data directory override, in the shell or in `.env`:
 
@@ -81,9 +75,18 @@ Optional data directory override, in the shell or in `.env`:
 $env:MUSLI_DATA = "D:\musli-data"
 ```
 
-**Mic / System / Both** chooses microphone, system loopback, or both. **Start meeting** asks Windows for microphone access when the source includes the mic, then opens WASAPI and polls every 200 ms. If Windows needs a decision, it shows the consent prompt. Captured audio is kept as 16 kHz mono PCM. About every 8 seconds, and again on **Stop**, that PCM is transcribed and appended to the transcript. **Enhance** still sends notes plus the transcript to OpenRouter (`openai/gpt-4o-mini`).
+**Mic / System / Both** chooses microphone, system loopback, or both. **Start meeting** asks Windows for microphone access when the source includes the mic, then opens WASAPI and polls every 200 ms. If Windows needs a decision, it shows the consent prompt. Captured audio is kept as 16 kHz mono PCM. About every 8 seconds, and again on **Stop**, that PCM is transcribed and appended to the transcript.
 
-The window keeps a dark theme. The sidebar lists meetings by title and date. Notes is the main writing surface. Transcript and Enhanced sit in tabs. Windows desktop text fields are single-line, so notes flatten line breaks to spaces. The transcript tab shows captured line breaks as wrapped read-only text, with a paste field underneath.
+**Enhance** uses the backend and model chosen in the row above the action buttons. The choice is saved in the müsli data directory as `enhance.json`.
+
+- **OpenRouter** + **GPT-4o mini** is the current paid model, `openai/gpt-4o-mini`.
+- **OpenRouter** + **Gemma 4 free** uses `google/gemma-4-31b-it:free`. Free OpenRouter models still need the saved API key, and they are rate limited.
+- **Local** + **Qwen 3B** runs Qwen2.5-3B-Instruct Q4_K_M on this machine. Qwen3 has no 3B instruct size, so the 3B choice is the Qwen2.5 instruct model.
+- **Local** + **Qwen 4B** runs Qwen3-4B-Instruct-2507 Q4_K_M on this machine.
+
+Local Enhance needs `scripts/setup-llm.ps1` once. That script downloads the Windows CPU `llama-server` build and both GGUF files. The first local Enhance starts `llama-server` on `127.0.0.1:18765`.
+
+The window keeps a dark theme. The sidebar lists meetings by title and date. Notes is the main writing surface. Transcript and Enhanced sit in tabs. Windows desktop text fields are single-line, so notes flatten line breaks to spaces. The transcript tab shows captured line breaks as wrapped read-only text, with a paste field underneath while the transcript is short enough to edit on one line. A long meeting keeps the scroll view and the action buttons; the paste field is hidden so those button labels stay visible.
 
 The enhancement and transcription calls are synchronous, so the UI pauses while they run.
 
@@ -119,12 +122,12 @@ Start meeting requests microphone access from Windows. If a consent prompt appea
 Order:
 
 1. Local whisper.cpp, if `models/ggml-base.bin` and `granola_whisper.dll` (or the `.env` overrides) are present.
-2. OpenRouter speech-to-text, if `OPENROUTER_API_KEY` is set. The chunk is uploaded as a base64 WAV to `https://openrouter.ai/api/v1/audio/transcriptions` with model `openai/whisper-1`.
+2. OpenRouter speech-to-text, if a key saved from Settings is present. The chunk is uploaded as a base64 WAV to `https://openrouter.ai/api/v1/audio/transcriptions` with model `openai/whisper-1`.
 3. Offline placeholder text with the sample count, used when neither backend is available.
 
 **Auto / EN / ES** chooses the spoken language. Auto detects English or Spanish per chunk. Use the multilingual `ggml-base.bin` model for Spanish. English-only `.en` models cannot transcribe Spanish.
 
-Keys stay in the environment. They are not written to the history file.
+The OpenRouter key is saved from Settings into the müsli data directory. It is not written to the history file. Windows text fields have no password mode, so the key is visible while you type it; after save the field is cleared.
 
 ### whisper.cpp bridge
 
@@ -153,6 +156,10 @@ OpenRouter enhance → structured notes
 | `main.blood` | Window, capture polling, chunked transcription, enhance, history |
 | `meeting.blood` | `Meeting` (`id`, `title`, `notes`, `transcript`, `enhanced`, `created_at`, `updated_at`) |
 | `store.blood` | Data dir, load/save, upsert, delete |
+| `secrets.blood` | OpenRouter key saved from Settings |
+| `enhance.blood` | Enhance backend, model choice, OpenRouter and local chat |
+| `native/llm_shim.c` | Starts and stops the local `llama-server` process |
+| `scripts/setup-llm.ps1` | Downloads llama-server and the Qwen 3B / 4B GGUF files |
 | `capture.blood` | Capture session API over the WASAPI shim |
 | `native/wasapi_shim.c` | COM/WASAPI, mix-format conversion |
 | `native/mic_permission.c` | Windows microphone consent request |
@@ -173,6 +180,8 @@ Meetings are stored as one JSON list:
 - last fallback: `./data/meetings.json`
 - override: `MUSLI_DATA`
 
+The OpenRouter key saved from Settings is stored next to that history file as `openrouter.key`. The Enhance backend and model choice are stored as `enhance.json`.
+
 Load runs at startup. A missing directory or file yields an empty list. If the new history file is absent, startup also reads `%APPDATA%\blood-granola\meetings.json` or `$HOME/.blood-granola/meetings.json`, then `./granola_history.json` (the earlier prototype format: a bare JSON array). The next save writes the new `musli` path. Corrupt JSON yields an empty list and a status error. Save runs on Save / Stop / New / Enhance / Delete.
 
 `bsqlite` (Blood SQLite) would be a better later store: indexed lookup, chat-over-history queries, and safer concurrent updates. JSON is enough for this prototype and needs no extra package.
@@ -182,7 +191,8 @@ Load runs at startup. A missing directory or file yields an empty list. If the n
 - **Multiline notes:** Windows desktop `v.field` is single-line and turns line breaks into spaces. `v.editor` / `SharedDocument` still does not receive typing in `ui.app.run` ([anomalyco/blood#2249](https://github.com/anomalyco/blood/issues/2249), [#2552](https://github.com/anomalyco/blood/issues/2552)). `platform_field` is for native iOS/Android editors. Notes therefore use a fill-height field. The transcript tab keeps captured line breaks in a wrapped read-only view.
 - **WASAPI:** implemented in the C shim. Capture has been opened on this Windows 11 machine; longer meeting runs still need a real session.
 - **whisper.cpp:** run `scripts/setup-whisper.ps1` once after clone. Without the built bridge and `models/ggml-base.bin`, transcription uses OpenRouter or the placeholder. Auto language detection can misfire on silence or mixed-language chunks.
-- **Enhance and transcribe** need network when the HTTP path is used. Errors stay in the status line.
+- **Enhance and transcribe** need network when the HTTP path is used. Local Enhance needs the setup script and stays on this machine. Errors stay in the status line.
+- **Local Qwen** currently uses the CPU llama-server build. The first Enhance after a model change waits while the GGUF loads.
 - Blood is pre-alpha; UI/HTTP APIs can still move.
 
 ## Next steps
