@@ -14,22 +14,27 @@ cmake -S vendor/whisper.cpp -B vendor/whisper.cpp/build \
   -DWHISPER_BUILD_TESTS=OFF \
   -DWHISPER_BUILD_SERVER=OFF \
   -DGGML_NATIVE=ON \
+  -DGGML_OPENMP=OFF \
   -DBUILD_SHARED_LIBS=OFF \
+  -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
   -DGGML_CUDA=OFF
 cmake --build vendor/whisper.cpp/build --config Release --target whisper -j
 
 LIBDIR="vendor/whisper.cpp/build"
+EXTRA_LIBS=()
 if [[ "$(uname -s)" == "Darwin" ]]; then
   OUT="libgranola_whisper.dylib"
 else
   OUT="libgranola_whisper.so"
+  EXTRA_LIBS=(-lm -lpthread)
 fi
 
-clang++ -shared -O2 -fPIC -std=c++17 native/whisper_bridge.c \
+clang++ -shared -O2 -fPIC -x c++ -std=c++17 native/whisper_bridge.c \
   -I vendor/whisper.cpp/include \
   -I vendor/whisper.cpp/ggml/include \
   -L "$LIBDIR/src" -L "$LIBDIR/ggml/src" -L "$LIBDIR" \
   -lwhisper -lggml -lggml-base -lggml-cpu \
+  "${EXTRA_LIBS[@]}" \
   -o "$OUT"
 
 mkdir -p models

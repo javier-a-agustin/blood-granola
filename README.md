@@ -1,6 +1,6 @@
 # müsli
 
-Windows 11 desktop AI meeting notepad. müsli is an app similar to Granola.
+Desktop AI meeting notepad for Windows 11 and Linux. müsli is an app similar to Granola.
 
 **Goal:** Bot-free local audio capture (mic + system loopback), type rough notes during the meeting, then produce structured notes with action items from the transcript + LLM. Chat over your meeting history.
 
@@ -16,24 +16,26 @@ Written primarily in the [Blood](https://github.com/anomalyco/blood) programming
 - [x] Capture source as Mic / System / Both
 - [x] LLM note enhancement (OpenRouter) from notes + transcript
 - [x] Persistent meeting history as JSON via `std.sys.Fs`
-- [x] WASAPI capture through `native/wasapi_shim.c`: mic, system loopback, or both, returned as 16 kHz mono int16
+- [x] Audio capture: Windows WASAPI (`native/wasapi_shim.c`) and Linux PulseAudio/PipeWire (`native/linux_capture.c` via `dlopen("libpulse-simple.so.0")` on `@DEFAULT_SOURCE@` and `@DEFAULT_MONITOR@`), returned as 16 kHz mono int16
 - [x] Transcription: local whisper.cpp (`base`, Auto / English / Spanish), otherwise OpenRouter `/api/v1/audio/transcriptions`, otherwise the offline placeholder
 - [ ] Chat over meeting history
 
-Windows support in Blood `pkg/ui` is **experimental** (Win32 + Direct3D 12 + DirectWrite). `pkg/audio` is processing-only; capture uses a C shim over WASAPI.
+Windows support in Blood `pkg/ui` is **experimental** (Win32 + Direct3D 12 + DirectWrite); Linux uses Wayland/X11 + `wgpu-native` (Vulkan) + HarfBuzz/FreeType. `pkg/audio` is processing-only; capture uses a C shim over WASAPI on Windows and `libpulse-simple.so.0` (PipeWire/PulseAudio) on Linux.
 
 The WASAPI path compiles. Local Whisper has been run on this machine with the multilingual `base` model for English and Spanish.
 
 ## Requirements
 
-- Windows 11 (x86-64) for capture and the desktop window
+- Windows 11 (x86-64) or Linux (x86-64, Wayland/X11 + Vulkan)
 - Blood 0.0.26 (`blood` on `PATH`)
-- Windows SDK and a C compiler Blood can invoke (Clang 16+, plus MSVC Build Tools / `lld-link` on Windows)
+- C compiler Blood can invoke:
+  - Windows: Clang 16+, Windows SDK, and MSVC Build Tools / `lld-link`
+  - Linux: Clang 19+, `wgpu-native` v29 in `/usr/local` (`include/webgpu/{webgpu.h,wgpu.h}` and `lib/libwgpu_native.so`), dev libraries for Wayland, XCB, `xkbcommon`, FreeType, HarfBuzz, and Fontconfig, plus `libpulse-simple.so.0` (`pipewire-pulse` or PulseAudio) at runtime for audio capture
 - OpenRouter API key for enhancement, and for transcription when local Whisper is not set up
 - Git submodules: `vendor/whisper.cpp` is pinned in this repo
-- CMake, from Visual Studio Build Tools, to build the local Whisper bridge
+- CMake (Visual Studio Build Tools on Windows, or system `cmake` on Linux) to build the local Whisper bridge
 
-Linux can `blood check`, `blood test`, and `blood build`. On Linux the WASAPI shim returns unsupported, and Start records notes only.
+Linux can `blood check`, `blood test`, and `blood build`, and captures mic (`@DEFAULT_SOURCE@`), system audio (`@DEFAULT_MONITOR@`), or both through `native/linux_capture.c` whenever `libpulse-simple.so.0` (PulseAudio or `pipewire-pulse`) is present at runtime.
 
 ## Build and run
 
@@ -58,7 +60,7 @@ On Linux or macOS:
 bash scripts/setup-whisper.sh
 ```
 
-`blood build` compiles `native/wasapi_shim.c`, `native/mic_permission.c`, and `native/whisper_shim.c`. On Windows it links `ole32` and `user32`. The shim defines the WASAPI COM GUIDs itself, so `uuid.lib` is not required.
+`blood build` compiles `native/wasapi_shim.c`, `native/mic_permission.c`, and `native/whisper_shim.c` (plus `native/linux_capture.c` on Linux). On Windows it links `ole32` and `user32`; on Linux it links `dl` and `pthread` and loads `libpulse-simple.so.0` at runtime. The Windows shim defines the WASAPI COM GUIDs itself, so `uuid.lib` is not required.
 
 Set the API key in the shell, or copy `.env.example` to `.env` and put the key there:
 
@@ -114,6 +116,16 @@ Link `ole32` and `user32` when you link a standalone object. The Blood package a
 
 Start meeting requests microphone access from Windows. If a consent prompt appears, allow it there. Loopback captures the default render device (speakers or headphones) and does not use the microphone permission.
 
+## Linux capture
+
+On Linux, `native/linux_capture.c` implements the `wasapi_*` C API and dynamically loads `libpulse-simple.so.0` (`dlopen`) so builds do not need PulseAudio headers:
+
+- Mode `1` (Mic): `@DEFAULT_SOURCE@` (falls back to the server default source if unrecognized)
+- Mode `2` (System): `@DEFAULT_MONITOR@`
+- Mode `3` (Both): opens both and mixes them by averaging; if one fails, capture continues with the other (`partial`)
+
+Each stream requests 16 kHz mono signed 16-bit PCM and drains in a background `pthread` so `wasapi_read` remains non-blocking for the 200 ms UI poll loop. Works with both PipeWire (`pipewire-pulse`) and PulseAudio.
+
 ## Transcription
 
 Order:
@@ -154,7 +166,8 @@ OpenRouter enhance → structured notes
 | `meeting.blood` | `Meeting` (`id`, `title`, `notes`, `transcript`, `enhanced`, `created_at`, `updated_at`) |
 | `store.blood` | Data dir, load/save, upsert, delete |
 | `capture.blood` | Capture session API over the WASAPI shim |
-| `native/wasapi_shim.c` | COM/WASAPI, mix-format conversion |
+| `native/wasapi_shim.c` | COM/WASAPI on Windows; stub on other unsupported hosts |
+| `native/linux_capture.c` | PulseAudio/PipeWire capture via `dlopen("libpulse-simple.so.0")` |
 | `native/mic_permission.c` | Windows microphone consent request |
 | `pcm.blood` | Tested PCM, WAV, and chunk helpers |
 | `transcribe.blood` | Backend selection and transcript append |
