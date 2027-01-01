@@ -1,6 +1,6 @@
 namespace granola
 
-/// Windows 11 desktop prototype for müsli, a meeting notepad similar to Granola.
+/// Desktop prototype for müsli (Windows 11 and macOS), a meeting notepad similar to Granola.
 /// Rough notes + transcript, optional capture/transcribe placeholders, OpenRouter enhance.
 /// Set OPENROUTER_API_KEY in the environment or in `.env`. History is saved as JSON under the app data dir.
 @derive(Eq)
@@ -203,7 +203,13 @@ fn draw_wrapped(mut v: ui.View<Msg>, prefix: str, text: str, style: ui.StyleId) 
 
 fn draw(s: State, mut v: ui.View<Msg>) {
   let theme = ui.Theme.dark()
-  let root_style = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(16.0) })
+  // Leave room for macOS full-size-content-view traffic lights in the titlebar.
+  let root_pad = if granola.capture.is_macos() {
+    ui.Insets { left: 16.0, top: 38.0, right: 16.0, bottom: 16.0 }
+  } else {
+    ui.Insets.all(16.0)
+  }
+  let root_style = v.style(ui.Style { bg: .Some(theme.bg), pad: root_pad })
   let side_style = v.style(ui.Style { bg: .Some(theme.surface), pad: ui.Insets.all(12.0), radius: 10.0 })
   let pane_style = v.style(ui.Style { bg: .Some(theme.surface), pad: ui.Insets.all(14.0), radius: 10.0 })
   let muted = v.style(ui.Style { color: .Some(theme.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
@@ -218,8 +224,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     border: .Some(theme.border)
   })
   let notes_spec = ui.FieldSpec { h: .Fill, style: field_st, font: .Some(ui.Font.sized(15.0, ui.FACE_REGULAR)) }
-  let title_spec = ui.FieldSpec { style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
-  let paste_spec = ui.FieldSpec { style: field_st }
+  let title_spec = ui.FieldSpec { h: .Fixed { pt: 42.0 }, style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
+  let paste_spec = ui.FieldSpec { h: .Fixed { pt: 38.0 }, style: field_st }
 
   v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_style }) { mut v =>
     v.row("top", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
@@ -378,11 +384,19 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
         .Err(.Unsupported) => {
           s.capturing = false
-          s.status = "Recording notes only — WASAPI capture needs Windows"
+          s.status = if granola.capture.is_macos() {
+            "Recording notes only — system audio capture requires macOS 14.2+"
+          } else {
+            "Recording notes only — audio capture requires Windows or macOS"
+          }
         }
         .Err(.AccessDenied) => {
           s.capturing = false
-          s.status = "Recording without capture — microphone access was denied"
+          s.status = match s.source {
+            .Mic => "Recording without capture — microphone access was denied"
+            .Loopback => "Recording without capture — system audio access was denied"
+            .Both => "Recording without capture — microphone or system audio access was denied"
+          }
         }
         .Err(_) => {
           s.capturing = false

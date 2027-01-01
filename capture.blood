@@ -1,24 +1,21 @@
 namespace granola.capture
 
-/// Windows WASAPI capture.
+/// Local audio capture (Windows WASAPI and macOS CoreAudio).
 ///
-/// Blood FFI calls a flat C API in `native/wasapi_shim.c`. That shim owns the
-/// COM vtables:
-/// - `CoInitializeEx` / `CoCreateInstance(CLSID_MMDeviceEnumerator)`
-/// - `IMMDeviceEnumerator::GetDefaultAudioEndpoint`
-/// - `IMMDevice::Activate(IAudioClient)`
-/// - `IAudioClient::GetMixFormat` + `Initialize`
-/// - microphone: `eCapture`, shared mode, no loopback flag
-/// - system audio: `eRender` default device + `AUDCLNT_STREAMFLAGS_LOOPBACK`
-/// - `IAudioCaptureClient::GetBuffer` / `ReleaseBuffer`
+/// Blood FFI calls a flat C API implemented by:
+/// - Windows: `native/wasapi_shim.c` + `native/mic_permission.c` (COM/WASAPI)
+/// - macOS:   `native/macos_capture.m` (AudioQueue mic + CoreAudio Process Tap
+///            for system audio on macOS 14.2+, AVFoundation mic permission)
+/// - Linux:   unsupported stub returning `.Unsupported`
 ///
-/// `poll_pcm` returns 16 kHz mono int16. The shim downmixes the device mix
-/// format (often 48 kHz float32 stereo) and resamples with linear interpolation.
-/// The same conversion is implemented and tested in `granola.pcm`.
+/// `poll_pcm` returns 16 kHz mono int16. Both native shims downmix and
+/// resample device audio to 16 kHz mono; the same conversion is implemented
+/// and tested in `granola.pcm`.
 ///
 /// One capture session at a time. `mode` 1 = mic, 2 = loopback, 3 = both.
-/// Opening the microphone first asks Windows for access, which can show the
-/// system consent prompt. Loopback does not use the microphone permission.
+/// Opening the microphone requests OS microphone access, which can show the
+/// system consent prompt. System audio on macOS 14.2+ uses a CoreAudio
+/// process tap (System Audio Recording permission).
 @derive(Copy)
 pub enum CaptureError {
   DeviceNotFound
@@ -58,6 +55,10 @@ pub fn is_windows() -> bool {
   std.os.target_os() == 2
 }
 
+pub fn is_macos() -> bool {
+  std.os.target() is .MacOs
+}
+
 pub fn source_mode(source: CaptureSource) -> i32 {
   match source {
     .Mic => 1
@@ -92,7 +93,7 @@ fn map_open(rc: i32) -> Result<bool, CaptureError> {
   .Err(.InitFailed)
 }
 
-/// Open the selected devices. On non-Windows hosts the shim returns Unsupported.
+/// Open the selected devices. On unsupported hosts the shim returns Unsupported.
 pub fn start(config: CaptureConfig) -> Result<CaptureSession, CaptureError> needs { Wasapi } {
   let rc = Wasapi.wasapi_open(source_mode(config.source))
   match map_open(rc) {
@@ -134,7 +135,8 @@ pub fn is_partial(session: CaptureSession) -> bool {
   session.partial
 }
 
-/// Flat C API implemented by `native/wasapi_shim.c`.
+/// Flat C API implemented by `native/wasapi_shim.c` (Windows/Linux) and
+/// `native/macos_capture.m` (macOS).
 /// `wasapi_read` uses the Blood slice ABI: `(int16_t *buf, size_t len)`.
 extern service Wasapi {
   fn wasapi_open(mode: i32) -> i32 = "wasapi_open"

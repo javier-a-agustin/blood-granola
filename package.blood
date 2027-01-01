@@ -41,6 +41,11 @@ Package {
       c_sources: ["native/wasapi_shim.c", "native/mic_permission.c", "native/whisper_shim.c"]
       c_flags: ["-std=c11"]
     }
+    macos: Link {
+      c_sources: ["native/macos_capture.m"]
+      c_flags: ["-fobjc-arc"]
+      frameworks: ["CoreAudio", "AudioToolbox", "AVFoundation", "CoreGraphics", "CoreMedia", "Foundation", "ScreenCaptureKit"]
+    }
     linux: Link {
       libs: ["dl"]
     }

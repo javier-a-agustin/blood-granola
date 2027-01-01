@@ -93,14 +93,17 @@ int32_t whisper_open(const uint8_t *model, size_t model_len, const uint8_t *lib,
     whisper_close();
 
     if (!g_lib) {
-        const char *candidates[4];
+        const char *candidates[6];
         int n = 0;
         if (lib_path[0]) candidates[n++] = lib_path;
 #ifdef _WIN32
         candidates[n++] = "granola_whisper.dll";
 #elif defined(__APPLE__)
+        candidates[n++] = "./libgranola_whisper.dylib";
+        candidates[n++] = "@executable_path/libgranola_whisper.dylib";
         candidates[n++] = "libgranola_whisper.dylib";
 #else
+        candidates[n++] = "./libgranola_whisper.so";
         candidates[n++] = "libgranola_whisper.so";
 #endif
         for (int i = 0; i < n; i++) {

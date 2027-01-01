@@ -1,0 +1,27 @@
+namespace granola.capture
+
+test "source modes and labels match FFI contract" {
+  assert source_mode(.Mic) == 1
+  assert source_mode(.Loopback) == 2
+  assert source_mode(.Both) == 3
+  assert source_label(.Mic) == "mic"
+  assert source_label(.Loopback) == "system"
+  assert source_label(.Both) == "mic+system"
+  assert next_source(.Mic) == .Loopback
+  assert next_source(.Loopback) == .Both
+  assert next_source(.Both) == .Mic
+}
+
+test "map_open maps shim error codes" {
+  assert map_open(0) is .Ok(false)
+  assert map_open(1) is .Ok(true)
+  assert map_open(-2) is .Err(.Unsupported)
+  assert map_open(-3) is .Err(.ComFailed)
+  assert map_open(-4) is .Err(.DeviceNotFound)
+  assert map_open(-7) is .Err(.AccessDenied)
+  assert map_open(-5) is .Err(.InitFailed)
+}
+
+test "target OS helpers are mutually exclusive" {
+  assert !(is_windows() && is_macos())
+}

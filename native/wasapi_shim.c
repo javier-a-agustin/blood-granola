@@ -33,6 +33,35 @@ enum {
     WASAPI_ERR_DENIED = -7
 };
 
+#ifdef __APPLE__
+// macOS capture is implemented in native/macos_capture.m (CoreAudio + AudioToolbox).
+#elif !defined(_WIN32)
+
+int32_t wasapi_open(int32_t mode) {
+    (void)mode;
+    return WASAPI_ERR_UNSUPPORTED;
+}
+
+int32_t wasapi_read(int16_t *buf, size_t len) {
+    (void)buf;
+    (void)len;
+    return WASAPI_ERR_UNSUPPORTED;
+}
+
+int32_t wasapi_close(void) {
+    return WASAPI_OK;
+}
+
+int32_t wasapi_is_open(void) {
+    return 0;
+}
+
+int32_t wasapi_last_error(void) {
+    return WASAPI_ERR_UNSUPPORTED;
+}
+
+#else
+
 #define OUT_RATE 16000
 #define RING_CAP (OUT_RATE * 30)
 
@@ -77,33 +106,6 @@ static int16_t clamp_i16(int v) {
     if (v < -32768) return -32768;
     return (int16_t)v;
 }
-
-#ifndef _WIN32
-
-int32_t wasapi_open(int32_t mode) {
-    (void)mode;
-    return WASAPI_ERR_UNSUPPORTED;
-}
-
-int32_t wasapi_read(int16_t *buf, size_t len) {
-    (void)buf;
-    (void)len;
-    return WASAPI_ERR_UNSUPPORTED;
-}
-
-int32_t wasapi_close(void) {
-    return WASAPI_OK;
-}
-
-int32_t wasapi_is_open(void) {
-    return 0;
-}
-
-int32_t wasapi_last_error(void) {
-    return WASAPI_ERR_UNSUPPORTED;
-}
-
-#else
 
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
