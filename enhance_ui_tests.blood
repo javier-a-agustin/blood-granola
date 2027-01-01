@@ -1,0 +1,31 @@
+namespace granola
+
+test "enhance picker shows openrouter models by default" {
+  let w = ui.Scene.open<Msg>(64, 1200.0, 840.0)
+  w.prefer(.Instant)
+  let sh = ui.Window.headless(.Dark)
+  let app = State {}
+  let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+  let backend = ui.key("root").child("body").child("main").child("enhance-pick").child("enhance-backend")
+  let cloud = ui.key("root").child("body").child("main").child("enhance-pick").child("openrouter-model")
+  let local = ui.key("root").child("body").child("main").child("enhance-pick").child("local-model")
+  let actions = ui.key("root").child("body").child("main").child("actions")
+  let .Some(ai) = w.slab.v.decl.find(actions) else { assert false; return }
+  let ar = w.slab.shown.presented[ai.to_u64()]
+  assert w.slab.v.decl.find(backend) is .Some(_)
+  assert w.slab.v.decl.find(cloud) is .Some(_)
+  assert w.slab.v.decl.find(local) is .None
+  assert ar.y >= 0.0 && ar.y + ar.h <= 840.0
+}
+
+test "local backend shows qwen 3b and 4b choices" {
+  let w = ui.Scene.open<Msg>(64, 1200.0, 840.0)
+  w.prefer(.Instant)
+  let sh = ui.Window.headless(.Dark)
+  let app = State { enhance_backend: "local", local_model: "qwen4b" }
+  let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+  let cloud = ui.key("root").child("body").child("main").child("enhance-pick").child("openrouter-model")
+  let local = ui.key("root").child("body").child("main").child("enhance-pick").child("local-model")
+  assert w.slab.v.decl.find(cloud) is .None
+  assert w.slab.v.decl.find(local) is .Some(_)
+}

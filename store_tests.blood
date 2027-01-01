@@ -48,6 +48,18 @@ test "legacy blood-granola history loads when musli history is missing" {
   }
 }
 
+test "history without segments still loads" {
+  provide { std.sys.MemFs, std.sys.Env.Empty } {
+    let _ = ensure_dir()
+    std.sys.write_text(history_path(), "{\"version\":1,\"meetings\":[{\"id\":\"m1\",\"title\":\"Old\",\"notes\":\"n\",\"transcript\":\"t\",\"enhanced\":\"\",\"created_at\":1,\"updated_at\":2}]}")?
+    let (loaded, err) = load()
+    assert err is .None
+    assert loaded.len() == 1
+    assert loaded[0].transcript == "t"
+    assert loaded[0].segments.len() == 0
+  }
+}
+
 test "legacy granola_history.json imports when meetings.json is missing" {
   provide { std.sys.MemFs, std.sys.Env.Empty } {
     std.sys.write_text("granola_history.json", "[{\"title\":\"Old standup\",\"notes\":\"n\",\"transcript\":\"t\",\"enhanced\":\"\"}]")?

@@ -1,0 +1,30 @@
+namespace granola
+
+fn notes_caret_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+  let _ = msg
+  let _ = s
+  cmds
+}
+
+test "notes caret stays one line tall inside the notes pane" {
+  let w = ui.Scene.open<Msg>(64, 1200.0, 840.0)
+  w.prefer(.Instant)
+  let sh = ui.Window.headless(.Dark)
+  let text = ui.OutlineText {}
+  let app = State {}
+  let _ = w.step_with(app, mut sh, text, draw)
+  let id = ui.key("root").child("body").child("main").child("notes-pad").child("notes")
+  w.input_with(mut app, .Focus { id }, draw, notes_caret_on)
+  let _ = w.step_with(app, mut sh, text, draw)
+  let .Some(ix) = w.slab.v.decl.find(id) else { assert false; return }
+  let field_h = w.slab.shown.presented[ix.to_u64()].h
+  let pad_id = ui.key("root").child("body").child("main").child("notes-pad")
+  let .Some(pad_ix) = w.slab.v.decl.find(pad_id) else { assert false; return }
+  let pad_h = w.slab.shown.presented[pad_ix.to_u64()].h
+  assert pad_h > 200.0
+  assert field_h > 0.0 && field_h <= 40.0
+  assert w.slab.shown.field_paints.len() == 1u64
+  let caret_h = w.slab.shown.field_paints[0u64].mark.at.h
+  assert caret_h > 0.0 && caret_h <= 28.0
+  assert caret_h < field_h
+}

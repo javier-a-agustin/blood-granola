@@ -1,0 +1,131 @@
+namespace granola
+
+fn layout_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+  let _ = s
+  let _ = msg
+  cmds
+}
+
+fn long_meeting(lines: u64) -> Meeting {
+  let transcript = ""
+  let segments: Vec<TranscriptCue> = []
+  for i in 0..lines {
+    let line = "This is a long meeting line that should wrap inside the transcript pane and keep going for a while, matching a real retro."
+    if i > 0 { transcript.push("\n") }
+    transcript.push(line)
+    segments.push(TranscriptCue {
+      start_ms: (i * 8000).to_i64()
+      end_ms: ((i + 1) * 8000).to_i64()
+      text: line
+    })
+  }
+  Meeting {
+    id: "m-long"
+    title: "Sprint demo and retro"
+    transcript: transcript
+    segments: segments
+  }
+}
+
+fn saved_sprint() -> Meeting needs { std.sys.Fs, std.sys.Env } {
+  let (meetings, _) = granola.store.load()
+  for i in 0..meetings.len() {
+    if meetings[i].title == "Sprint demo and retro" { return meetings[i].clone() }
+  }
+  long_meeting(448)
+}
+
+test "short transcript still offers the paste field" {
+  assert transcript_fits_paste_field("Paste or edit transcript")
+  assert !transcript_fits_paste_field(long_meeting(448).transcript)
+  let w = ui.Scene.open<Msg>(128, 1200.0, 840.0)
+  w.prefer(.Instant)
+  let sh = ui.Window.headless(.Dark)
+  let app = State {
+    current: Meeting { title: "Standup", transcript: "Short transcript." }
+    pane: .Transcript
+  }
+  let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+  let paste = ui.key("root").child("body").child("main").child("transcript")
+  assert w.slab.v.decl.find(paste) is .Some(_)
+}
+
+test "long transcript keeps the action buttons inside the window" {
+  let w = ui.Scene.open<Msg>(512, 1200.0, 840.0)
+  w.prefer(.Instant)
+  let sh = ui.Window.headless(.Dark)
+  let app = State {
+    current: long_meeting(448)
+    pane: .Transcript
+    selected: .Some(0)
+  }
+  let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+  let actions = ui.key("root").child("body").child("main").child("actions")
+  let scroll = ui.key("root").child("body").child("main").child("transcript-view")
+  let paste = ui.key("root").child("body").child("main").child("transcript")
+  let .Some(ai) = w.slab.v.decl.find(actions) else { assert false; return }
+  let .Some(si) = w.slab.v.decl.find(scroll) else { assert false; return }
+  let ar = w.slab.shown.presented[ai.to_u64()]
+  let sr = w.slab.shown.presented[si.to_u64()]
+  assert w.slab.v.decl.find(paste) is .None
+  assert sr.h > 80.0 && sr.h < 700.0
+  assert ar.y >= 0.0 && ar.y + ar.h <= 840.0
+  assert ar.h > 20.0
+}
+
+test "long meeting keeps start button label pixels" {
+  provide { ui.WindowHost, std.sys.SystemFs, std.sys.SystemEnv } {
+    if ui.host_capabilities().is_empty() { return }
+    let vw = 1920.0
+    let vh = 1009.0
+    let sh = ui.Window.open(vw, vh, "transcript-labels", .Dark, ui.SurfaceMode.Headless {})
+    assert sh.is_open()
+    defer sh.close()
+    let w = ui.Scene.open<Msg>(1024, vw, vh)
+    w.prefer(.Instant)
+    let meeting = saved_sprint()
+    assert !transcript_fits_paste_field(meeting.transcript)
+    let app = State {
+      current: meeting.clone()
+      pane: .Transcript
+      selected: .Some(2)
+      history: [meeting.clone()]
+      status: "Meeting stopped and saved"
+      save_state: .Saved
+    }
+    let kind = w.step_host_text_with(app, mut sh, sh.host_text(), draw)
+    let _ = sh.flush_offscreen(w.slab.v.decl.bytes.view_of(), kind, false)
+    let actions = ui.key("root").child("body").child("main").child("actions")
+    let start = ui.key("root").child("body").child("main").child("actions").child("start")
+    let .Some(ai) = w.slab.v.decl.find(actions) else { assert false; return }
+    let .Some(si) = w.slab.v.decl.find(start) else { assert false; return }
+    let ar = w.slab.shown.presented[ai.to_u64()]
+    let sr = w.slab.shown.presented[si.to_u64()]
+    assert ar.y + ar.h <= vh
+    assert sr.y + sr.h <= vh
+    assert sr.h > 20.0
+    let px = sh.pixel_size()
+    assert px.w > 0 && px.h > 0
+    let scale = px.w.to_f32() / vw
+    let buf: buf<u8> = std.buf.filled<u8>(px.byte_len(), 0u8)
+    let n = {
+      let slice: [u8] = std.buf.slice_u8_mut(mut buf, 0u64, px.byte_len())
+      sh.read_pixels(mut slice)
+    }
+    assert n == px.byte_len()
+    let x0 = (sr.x * scale).to_u64()
+    let y0 = (sr.y * scale).to_u64()
+    let x1 = ((sr.x + sr.w) * scale).to_u64()
+    let y1 = ((sr.y + sr.h) * scale).to_u64()
+    let light = 0u64
+    for y in y0..y1 {
+      for x in x0..x1 {
+        let i = (y * px.w.to_u64() + x) * 4
+        if i + 2 < buf.len() && buf[i] >= 180 && buf[i + 1] >= 180 && buf[i + 2] >= 180 {
+          light = light + 1
+        }
+      }
+    }
+    assert light > 40
+  }
+}
