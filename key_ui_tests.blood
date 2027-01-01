@@ -1,0 +1,54 @@
+namespace granola
+
+fn key_ui_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+  let _ = s
+  let _ = msg
+  cmds
+}
+
+test "settings panel is closed until Settings is opened" {
+  let w = ui.Scene.open<Msg>(64, 1200.0, 840.0)
+  w.prefer(.Instant)
+  let sh = ui.Window.headless(.Dark)
+  let app = State {}
+  let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+  let settings = ui.key("root").child("top").child("settings")
+  let key_field = ui.key("root").child("settings").child("api-key")
+  assert w.slab.v.decl.find(settings) is .Some(_)
+  assert w.slab.v.decl.find(key_field) is .None
+}
+
+test "open settings shows the key field and save controls" {
+  let w = ui.Scene.open<Msg>(128, 1200.0, 840.0)
+  w.prefer(.Instant)
+  let sh = ui.Window.headless(.Dark)
+  let app = State { settings_open: true }
+  let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+  let panel = ui.key("root").child("settings")
+  let key_field = ui.key("root").child("settings").child("api-key")
+  let save = ui.key("root").child("settings").child("settings-actions").child("save-key")
+  let clear = ui.key("root").child("settings").child("settings-actions").child("clear-key")
+  let actions = ui.key("root").child("body").child("main").child("actions")
+  let .Some(ai) = w.slab.v.decl.find(actions) else { assert false; return }
+  let ar = w.slab.shown.presented[ai.to_u64()]
+  assert w.slab.v.decl.find(panel) is .Some(_)
+  assert w.slab.v.decl.find(key_field) is .Some(_)
+  assert w.slab.v.decl.find(save) is .Some(_)
+  assert w.slab.v.decl.find(clear) is .Some(_)
+  assert ar.y >= 0.0 && ar.y + ar.h <= 840.0
+  let .Some(ki) = w.slab.v.decl.find(key_field) else { assert false; return }
+  let kr = w.slab.shown.presented[ki.to_u64()]
+  assert kr.h > 20.0 && kr.h <= 48.0
+  assert kr.y >= 0.0 && kr.y + kr.h < ar.y
+}
+
+test "saved key status does not put the secret in the draft field" {
+  let w = ui.Scene.open<Msg>(64, 1200.0, 840.0)
+  w.prefer(.Instant)
+  let sh = ui.Window.headless(.Dark)
+  let app = State { settings_open: true, key_saved: true, key_draft: "" }
+  let _ = w.step_with(app, mut sh, ui.OutlineText {}, draw)
+  assert app.key_draft == ""
+  let key_field = ui.key("root").child("settings").child("api-key")
+  assert w.slab.v.decl.find(key_field) is .Some(_)
+}

@@ -4,12 +4,12 @@ namespace granola.transcribe
 /// 1. Local whisper.cpp, through `native/whisper_shim.c` and the
 ///    `granola_whisper` bridge, when a model and library are available.
 /// 2. OpenRouter speech-to-text (`POST /api/v1/audio/transcriptions`) when
-///    `OPENROUTER_API_KEY` is set. Audio is sent as a base64 WAV.
+///    a key saved from Settings is present. Audio is sent as a base64 WAV.
 /// 3. The offline placeholder, which reports sample count and duration.
 ///
 /// Language is `auto`, `en`, or `es`. The multilingual `ggml-base.bin` model
-/// is the default local model. API keys are read from the environment and
-/// are never written to disk.
+/// is the default local model. The OpenRouter key comes from the UI store,
+/// not from `.env`.
 @derive(Copy)
 pub enum TranscribeError {
   Empty
@@ -171,17 +171,19 @@ pub fn transcribe_chunk(pcm: Vec<i16>, language: str) -> TranscribeResult
     }
     .None => ()
   }
-  let key = env_or_empty("OPENROUTER_API_KEY")
-  if key != "" {
-    try {
-      let text = transcribe_openrouter(pcm, key, language)?
-      if text != "" { return TranscribeResult { text: text, source: "openrouter" } }
-      return TranscribeResult { text: "", source: "openrouter-empty" }
-    } catch {
-      http.ClientError.Request { .. } | http.ClientError.Response { .. } => return TranscribeResult { text: "", source: "openrouter-error" }
-      http.InvalidHeader.EmptyName | http.InvalidHeader.EmptyBearerToken => return TranscribeResult { text: "", source: "openrouter-error" }
-      http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } => return TranscribeResult { text: "", source: "openrouter-error" }
+  match granola.secrets.load() {
+    .Some(key) => {
+      try {
+        let text = transcribe_openrouter(pcm, key, language)?
+        if text != "" { return TranscribeResult { text: text, source: "openrouter" } }
+        return TranscribeResult { text: "", source: "openrouter-empty" }
+      } catch {
+        http.ClientError.Request { .. } | http.ClientError.Response { .. } => return TranscribeResult { text: "", source: "openrouter-error" }
+        http.InvalidHeader.EmptyName | http.InvalidHeader.EmptyBearerToken => return TranscribeResult { text: "", source: "openrouter-error" }
+        http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } => return TranscribeResult { text: "", source: "openrouter-error" }
+      }
     }
+    .None => ()
   }
   from_pcm(pcm, 16000, 1)
 }

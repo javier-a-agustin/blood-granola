@@ -3,11 +3,19 @@ namespace granola
 /// One saved meeting. JSON uses `@derive(std.Json)` so history can round-trip
 /// through `std.json.encode` / `std.json.decode`.
 @derive(std.Json)
+pub struct TranscriptCue {
+  start_ms: i64 = 0
+  end_ms: i64 = 0
+  text: str = ""
+}
+
+@derive(std.Json)
 pub struct Meeting {
   id: str = ""
   title: str = "Untitled meeting"
   notes: str = ""
   transcript: str = ""
+  segments: Vec<TranscriptCue> = []
   enhanced: str = ""
   created_at: i64 = 0
   updated_at: i64 = 0

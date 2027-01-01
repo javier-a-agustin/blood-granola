@@ -2,8 +2,8 @@ namespace granola.env
 
 test "dotenv supplies a key when the process env is empty" {
   provide { std.sys.MemFs, std.sys.Env.Empty } {
-    std.sys.write_text(".env", "OPENROUTER_API_KEY=from-dotenv\n")?
-    match lookup("OPENROUTER_API_KEY") {
+    std.sys.write_text(".env", "WHISPER_MODEL=from-dotenv\n")?
+    match lookup("WHISPER_MODEL") {
       .Some(value) => assert value == "from-dotenv"
       .None => assert false
     }
@@ -23,9 +23,9 @@ test "env.local overrides .env" {
 
 test "process environment wins over dotenv" {
   provide { std.sys.MemFs, std.sys.Env.Test } {
-    std.sys.write_text(".env", "OPENROUTER_API_KEY=from-dotenv\n")?
-    std.sys.Env.Test.set("OPENROUTER_API_KEY", "from-process")
-    match lookup("OPENROUTER_API_KEY") {
+    std.sys.write_text(".env", "MUSLI_DATA=from-dotenv\n")?
+    std.sys.Env.Test.set("MUSLI_DATA", "from-process")
+    match lookup("MUSLI_DATA") {
       .Some(value) => assert value == "from-process"
       .None => assert false
     }
@@ -34,6 +34,6 @@ test "process environment wins over dotenv" {
 
 test "missing dotenv files yield none" {
   provide { std.sys.MemFs, std.sys.Env.Empty } {
-    assert lookup("OPENROUTER_API_KEY") is .None
+    assert lookup("WHISPER_MODEL") is .None
   }
 }

@@ -1,14 +1,15 @@
 namespace granola.capture
 
-/// Local audio capture (Windows WASAPI and macOS CoreAudio).
+/// Cross-platform audio capture (Windows WASAPI, Linux PulseAudio/PipeWire, macOS CoreAudio).
 ///
 /// Blood FFI calls a flat C API implemented by:
 /// - Windows: `native/wasapi_shim.c` + `native/mic_permission.c` (COM/WASAPI)
-/// - macOS:   `native/macos_capture.m` (AudioQueue mic + CoreAudio Process Tap
-///            for system audio on macOS 14.2+, AVFoundation mic permission)
-/// - Linux:   unsupported stub returning `.Unsupported`
+/// - Linux: `native/linux_capture.c` via `dlopen("libpulse-simple.so.0")` on
+///   `@DEFAULT_SOURCE@` and `@DEFAULT_MONITOR@`
+/// - macOS: `native/macos_capture.m` (AudioQueue mic + CoreAudio Process Tap
+///   for system audio on macOS 14.2+, AVFoundation mic permission)
 ///
-/// `poll_pcm` returns 16 kHz mono int16. Both native shims downmix and
+/// `poll_pcm` returns 16 kHz mono int16. The native backends downmix and
 /// resample device audio to 16 kHz mono; the same conversion is implemented
 /// and tested in `granola.pcm`.
 ///
@@ -57,6 +58,10 @@ pub fn is_windows() -> bool {
 
 pub fn is_macos() -> bool {
   std.os.target() is .MacOs
+}
+
+pub fn is_linux() -> bool {
+  std.os.target() is .Linux
 }
 
 pub fn source_mode(source: CaptureSource) -> i32 {

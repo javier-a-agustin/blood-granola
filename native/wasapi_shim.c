@@ -15,7 +15,9 @@
 // Opening the microphone first calls wasapi_request_mic so Windows can show
 // the consent prompt.
 //
-// Non-Windows builds compile the stub at the bottom so Linux check/build work.
+// On Linux, capture is implemented in native/linux_capture.c (PulseAudio/PipeWire).
+// On macOS, capture is implemented in native/macos_capture.m (CoreAudio).
+// Other non-Windows builds compile the stub below so check/build still work.
 
 #include <stdint.h>
 #include <stdlib.h>
@@ -35,6 +37,8 @@ enum {
 
 #ifdef __APPLE__
 // macOS capture is implemented in native/macos_capture.m (CoreAudio + AudioToolbox).
+#elif defined(__linux__)
+// Linux capture is implemented in native/linux_capture.c (PulseAudio/PipeWire).
 #elif !defined(_WIN32)
 
 int32_t wasapi_open(int32_t mode) {

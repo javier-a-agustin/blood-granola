@@ -24,4 +24,6 @@ test "map_open maps shim error codes" {
 
 test "target OS helpers are mutually exclusive" {
   assert !(is_windows() && is_macos())
+  assert !(is_windows() && is_linux())
+  assert !(is_macos() && is_linux())
 }

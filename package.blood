@@ -30,15 +30,20 @@ Package {
     }
     Dep { name: "config", source: .Blood, caps: [.Env, .Fs] }
   ]
+  windows: Windows {
+    icon: "assets/musli.ico"
+    product: "müsli"
+    description: "müsli meeting notepad"
+  }
   grants: [
     Grant { via: ["http", "schedule"], caps: [.Clock] }
     Grant { via: ["http", "tls"], caps: [.Fs] }
     Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
   ]
   ffi: .Some { value: Ffi {
-    symbols: ["wasapi_*", "whisper_*"]
+    symbols: ["wasapi_*", "whisper_*", "llm_*"]
     common: Link {
-      c_sources: ["native/wasapi_shim.c", "native/mic_permission.c", "native/whisper_shim.c"]
+      c_sources: ["native/wasapi_shim.c", "native/mic_permission.c", "native/whisper_shim.c", "native/llm_shim.c"]
       c_flags: ["-std=c11"]
     }
     macos: Link {
@@ -47,7 +52,8 @@ Package {
       frameworks: ["CoreAudio", "AudioToolbox", "AVFoundation", "CoreGraphics", "CoreMedia", "Foundation", "ScreenCaptureKit"]
     }
     linux: Link {
-      libs: ["dl"]
+      c_sources: ["native/linux_capture.c"]
+      libs: ["dl", "pthread"]
     }
     windows: Link {
       libs: ["ole32", "user32"]

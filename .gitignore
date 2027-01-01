@@ -16,6 +16,7 @@ target/
 # Local secrets and machine settings
 .env
 .env.local
+openrouter.key
 
 # Optional whisper bridge outputs and models
 granola_whisper.dll
@@ -23,7 +24,9 @@ granola_whisper.lib
 libgranola_whisper.so
 libgranola_whisper.dylib
 *.bin
+*.gguf
 /models/
+/tools/llama/
 vendor/whisper.cpp/build/
 
 # OS

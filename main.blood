@@ -1,13 +1,14 @@
 namespace granola
 
-/// Desktop prototype for müsli (Windows 11 and macOS), a meeting notepad similar to Granola.
-/// Rough notes + transcript, optional capture/transcribe placeholders, OpenRouter enhance.
-/// Set OPENROUTER_API_KEY in the environment or in `.env`. History is saved as JSON under the app data dir.
+/// Desktop prototype for müsli (Windows 11, Linux, and macOS), a meeting notepad similar to Granola.
+/// Rough notes + transcript, optional capture/transcribe placeholders, Enhance via OpenRouter or a local Qwen model.
+/// The OpenRouter API key is saved from Settings into the app data dir. History is saved as JSON there.
 @derive(Eq)
 enum Msg {
   StartMeeting
   StopMeeting
   NotesChanged(str)
+  FocusNotes
   TranscriptChanged(str)
   TitleChanged(str)
   Enhance
@@ -20,6 +21,13 @@ enum Msg {
   SetTab(u64)
   SetSource(u64)
   SetLanguage(u64)
+  ToggleSettings
+  KeyChanged(str)
+  SaveKey
+  ClearKey
+  SetEnhanceBackend(u64)
+  SetOpenRouterModel(u64)
+  SetLocalModel(u64)
 }
 
 @derive(Copy, Eq)
@@ -51,24 +59,16 @@ struct State {
   source: granola.capture.CaptureSource = .Both
   pcm_pending: Vec<i16> = []
   captured_samples: u64 = 0
+  transcribed_samples: u64 = 0
   pane: Pane = .Notes
   language: str = "auto"
+  settings_open: bool = false
+  key_draft: str = ""
+  key_saved: bool = false
+  enhance_backend: str = "openrouter"
+  openrouter_model: str = "paid"
+  local_model: str = "qwen3b"
 }
-
-@derive(std.Json)
-struct ChatMsg { role: str, content: str }
-
-@derive(std.Json)
-struct ChatReq { model: str, messages: Vec<ChatMsg> }
-
-@derive(std.Json)
-struct ChoiceMsg { content: str }
-
-@derive(std.Json)
-struct Choice { message: ChoiceMsg }
-
-@derive(std.Json)
-struct ChatResp { choices: Vec<Choice> }
 
 fn now_ns() -> i64 needs { std.sys.Clock } {
   std.sys.Clock.wall().ns
@@ -113,38 +113,6 @@ fn halt_capture(mut s: State) needs { granola.capture.Wasapi } {
   s.capturing = false
 }
 
-fn enhance_notes(notes: str, transcript: str, api_key: str) -> str
-  needs { http.Client }
-  fails { http.ClientError, http.InvalidHeader } {
-  let system = "You are an expert meeting notes assistant. Convert the rough notes and optional transcript into clean, structured meeting notes. Include: short summary, key discussion points, action items (with owners and due dates if mentioned), and open questions. Use clear markdown. Write the notes in the same language as the meeting, Spanish or English. Prefer the user's notes for emphasis; use the transcript for missing detail."
-  let user_content = "Rough notes:\n\n"
-  user_content.push(notes)
-  user_content.push("\n\nTranscript (may be empty):\n\n")
-  user_content.push(transcript)
-
-  let body = ChatReq {
-    model: "openai/gpt-4o-mini"
-    messages: [
-      ChatMsg { role: "system", content: system }
-      ChatMsg { role: "user", content: user_content }
-    ]
-  }
-
-  let request = http.ClientRequest.post("https://openrouter.ai/api/v1/chat/completions")
-    .with_header("Authorization", "Bearer $api_key")?
-    .with_header("Content-Type", "application/json")?
-    .with_header("HTTP-Referer", "https://github.com/javier-a-agustin/blood-granola")?
-    .with_header("X-Title", "müsli")?
-    .with_json(body)
-
-  let resp = http.Client.execute(request)?.filter_status_ok()?.json<ChatResp>()?
-  if resp.choices.len() == 0 {
-    "(no response from model)"
-  } else {
-    resp.choices[0].message.content.clone()
-  }
-}
-
 fn pane_index(p: Pane) -> u64 {
   match p {
     .Notes => 0
@@ -181,6 +149,46 @@ fn language_label(language: str) -> str {
   if language == "en" { "English" } else if language == "es" { "Spanish" } else { "Auto" }
 }
 
+fn samples_to_ms(samples: u64) -> i64 {
+  ((samples * 1000) / 16000).to_i64()
+}
+
+fn ms_to_samples(ms: i64) -> u64 {
+  if ms <= 0 { return 0 }
+  ((ms.to_u64() * 16000) / 1000)
+}
+
+fn format_stamp(ms: i64) -> str {
+  let total = if ms <= 0 { 0 } else { ms / 1000 }
+  let minutes = total / 60
+  let seconds = total % 60
+  let out = ""
+  if minutes < 10 { out.push("0") }
+  std.text.push_i64(mut out, minutes)
+  out.push(":")
+  if seconds < 10 { out.push("0") }
+  std.text.push_i64(mut out, seconds)
+  out
+}
+
+fn resume_transcribed_samples(m: Meeting) -> u64 {
+  if m.segments.len() == 0 { return 0 }
+  ms_to_samples(m.segments[m.segments.len() - 1].end_ms)
+}
+
+fn stamped_transcript(m: Meeting) -> str {
+  if m.segments.len() == 0 { return m.transcript.clone() }
+  let out = ""
+  for i in 0..m.segments.len() {
+    if i > 0 { out.push("\n") }
+    out.push("[")
+    out.push(format_stamp(m.segments[i].start_ms))
+    out.push("] ")
+    out.push(m.segments[i].text)
+  }
+  out
+}
+
 fn meeting_when(ns: i64) -> str {
   if ns <= 0 { return "" }
   let dt = std.time.utc(std.time.Timestamp { ns: ns })
@@ -188,6 +196,13 @@ fn meeting_when(ns: i64) -> str {
   out.push(" ")
   std.text.push_i64(mut out, dt.date.day.to_u64().to_i64())
   out
+}
+
+/// A Windows single-line field is shaped as one text run. A meeting-length
+/// transcript is tens of thousands of characters, which exhausts the window
+/// glyph budget and blanks the labels on the buttons below the field.
+fn transcript_fits_paste_field(text: str) -> bool {
+  text.len() <= 12000
 }
 
 fn draw_wrapped(mut v: ui.View<Msg>, prefix: str, text: str, style: ui.StyleId) {
@@ -201,7 +216,28 @@ fn draw_wrapped(mut v: ui.View<Msg>, prefix: str, text: str, style: ui.StyleId) 
   }
 }
 
+fn draw_action_buttons(s: State, mut v: ui.View<Msg>) {
+  if !s.recording {
+    ui.kit.button(mut v, "start", "Start meeting", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .StartMeeting)
+  } else {
+    ui.kit.button(mut v, "stop", "Stop meeting", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .StopMeeting)
+  }
+  ui.kit.button(mut v, "enhance", "Enhance", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, .Enhance)
+  ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, .SaveNow)
+  ui.kit.button(mut v, "new", "New", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .NewMeeting)
+}
+
+fn draw_capture_controls(s: State, mut v: ui.View<Msg>, compact: bool) {
+  let lang_w = if compact { 156.0 } else { 168.0 }
+  let src_w = if compact { 204.0 } else { 220.0 }
+  ui.kit.segments(mut v, "language", ["Auto", "EN", "ES"], language_index(s.language), lang_w, .Dark, { i => Msg.SetLanguage(i) })
+  ui.kit.segments(mut v, "source", ["Mic", "System", "Both"], source_index(s.source), src_w, .Dark, { i => Msg.SetSource(i) })
+}
+
 fn draw(s: State, mut v: ui.View<Msg>) {
+  let vw = v.width()
+  let compact = vw < 1120.0
+  let sidebar_w = if vw < 900.0 { 200.0 } else { 248.0 }
   let theme = ui.Theme.dark()
   // Leave room for macOS full-size-content-view traffic lights in the titlebar.
   let root_pad = if granola.capture.is_macos() {
@@ -223,9 +259,22 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     border_w: 1.0
     border: .Some(theme.border)
   })
-  let notes_spec = ui.FieldSpec { h: .Fill, style: field_st, font: .Some(ui.Font.sized(15.0, ui.FACE_REGULAR)) }
-  let title_spec = ui.FieldSpec { h: .Fixed { pt: 42.0 }, style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
-  let paste_spec = ui.FieldSpec { h: .Fixed { pt: 38.0 }, style: field_st }
+  let notes_pad_st = field_st
+  let notes_field_st = v.style(ui.Style {
+    color: .Some(theme.text)
+    pad: ui.Insets.xy(0.0, 4.0)
+  })
+  let notes_spec = ui.FieldSpec { style: notes_field_st, font: .Some(ui.Font.sized(15.0, ui.FACE_REGULAR)) }
+  let title_spec = if granola.capture.is_macos() {
+    ui.FieldSpec { h: .Fixed { pt: 42.0 }, style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
+  } else {
+    ui.FieldSpec { style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
+  }
+  let paste_spec = if granola.capture.is_macos() {
+    ui.FieldSpec { h: .Fixed { pt: 38.0 }, style: field_st }
+  } else {
+    ui.FieldSpec { style: field_st }
+  }
 
   v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_style }) { mut v =>
     v.row("top", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
@@ -243,11 +292,30 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         .Error => ui.kit.badge(mut v, "st-sv", "Save error", .Danger, .Dark)
         .Idle => ()
       }
+      if s.key_saved {
+        ui.kit.badge(mut v, "st-key", "Key saved", .Ok, .Dark)
+      }
+      ui.kit.button(mut v, "settings", if s.settings_open { "Close" } else { "Settings" }, ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .ToggleSettings)
     }
     v.label_styled(s.status, muted)
+    if s.settings_open {
+      v.col("settings", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: pane_style }) { mut v =>
+        let key_label = if s.key_saved { "Paste a new OpenRouter API key" } else { "OpenRouter API key" }
+        v.field("api-key", key_label, s.key_draft, paste_spec, { move text => Msg.KeyChanged(text) })
+        v.row("settings-actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+          ui.kit.button(mut v, "save-key", "Save key", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, .SaveKey)
+          ui.kit.button(mut v, "clear-key", "Clear key", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .ClearKey)
+        }
+        if s.key_saved {
+          v.label_styled("A key is saved in the müsli data folder. It is not shown again after save.", muted)
+        } else {
+          v.label_styled("Paste your OpenRouter key and save it. müsli does not read the key from .env.", muted)
+        }
+      }
+    }
 
     v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-      v.col("sidebar", ui.Box { w: ui.Sizing.Fixed { pt: 248.0 }, h: .Fill, gap: 10.0, style: side_style }) { mut v =>
+      v.col("sidebar", ui.Box { w: ui.Sizing.Fixed { pt: sidebar_w }, h: .Fill, gap: 10.0, style: side_style }) { mut v =>
         ui.kit.button(mut v, "new-side", "New meeting", ui.kit.ButtonStyle { kind: .Secondary, fill: true }, .Dark, .NewMeeting)
         v.label_styled("Meetings", muted)
         v.scroll("history", ui.Box { w: .Fill, h: .Fill, gap: 6.0 }) { mut v =>
@@ -286,17 +354,24 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 
         match s.pane {
           .Notes => {
-            v.field("notes", "Type rough notes", s.current.notes, notes_spec, { move text => Msg.NotesChanged(text) })
+            v.col("notes-pad", ui.Box { w: .Fill, h: .Fill, style: notes_pad_st }) { mut v =>
+              v.on_click(.FocusNotes)
+              v.field("notes", "Type rough notes", s.current.notes, notes_spec, { move text => Msg.NotesChanged(text) })
+            }
           }
           .Transcript => {
             v.scroll("transcript-view", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
               if s.current.transcript == "" {
                 v.label_styled("Start a meeting to capture audio, or paste a transcript below.", muted)
               } else {
-                draw_wrapped(mut v, "tr", s.current.transcript, body_st)
+                draw_wrapped(mut v, "tr", stamped_transcript(s.current), body_st)
               }
             }
-            v.field("transcript", "Paste or edit transcript", s.current.transcript, paste_spec, { move text => Msg.TranscriptChanged(text) })
+            if transcript_fits_paste_field(s.current.transcript) {
+              v.field("transcript", "Paste or edit transcript", s.current.transcript, paste_spec, { move text => Msg.TranscriptChanged(text) })
+            } else {
+              v.label_styled("Scroll to read the full transcript.", muted)
+            }
           }
           .Enhanced => {
             v.scroll("enhanced", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
@@ -309,18 +384,29 @@ fn draw(s: State, mut v: ui.View<Msg>) {
           }
         }
 
-        v.row("actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-          if !s.recording {
-            ui.kit.button(mut v, "start", "Start meeting", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .StartMeeting)
+        v.row("enhance-pick", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+          ui.kit.segments(mut v, "enhance-backend", ["OpenRouter", "Local"], granola.enhance.backend_index(s.enhance_backend), 200.0, .Dark, { i => Msg.SetEnhanceBackend(i) })
+          if s.enhance_backend == "local" {
+            ui.kit.segments(mut v, "local-model", ["Qwen 3B", "Qwen 4B"], granola.enhance.local_index(s.local_model), 200.0, .Dark, { i => Msg.SetLocalModel(i) })
           } else {
-            ui.kit.button(mut v, "stop", "Stop meeting", ui.kit.ButtonStyle { kind: .Primary, size: .Lg }, .Dark, .StopMeeting)
+            ui.kit.segments(mut v, "openrouter-model", ["GPT-4o mini", "Gemma 4 free"], granola.enhance.openrouter_index(s.openrouter_model), 260.0, .Dark, { i => Msg.SetOpenRouterModel(i) })
           }
-          ui.kit.button(mut v, "enhance", "Enhance", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, .Enhance)
-          ui.kit.button(mut v, "save", "Save", ui.kit.ButtonStyle { kind: .Secondary }, .Dark, .SaveNow)
-          ui.kit.button(mut v, "new", "New", ui.kit.ButtonStyle { kind: .Ghost }, .Dark, .NewMeeting)
-          v.space()
-          ui.kit.segments(mut v, "language", ["Auto", "EN", "ES"], language_index(s.language), 168.0, .Dark, { i => Msg.SetLanguage(i) })
-          ui.kit.segments(mut v, "source", ["Mic", "System", "Both"], source_index(s.source), 220.0, .Dark, { i => Msg.SetSource(i) })
+        }
+        if compact {
+          v.col("actions", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            v.row("actions-primary", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+              draw_action_buttons(s, mut v)
+            }
+            v.row("actions-controls", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+              draw_capture_controls(s, mut v, true)
+            }
+          }
+        } else {
+          v.row("actions", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            draw_action_buttons(s, mut v)
+            v.space()
+            draw_capture_controls(s, mut v, false)
+          }
         }
       }
     }
@@ -346,10 +432,18 @@ fn flush_transcript(mut s: State, force: bool)
     if !force && chunk.len() < chunk_len {
       s.pcm_pending = chunk
     } else {
+      let start_ms = samples_to_ms(s.transcribed_samples)
+      s.transcribed_samples += chunk.len()
+      let end_ms = samples_to_ms(s.transcribed_samples)
       let result = granola.transcribe.transcribe_chunk(chunk, s.language)
       source = result.source.clone()
       if result.text != "" {
         s.current.transcript = granola.transcribe.append_chunk(s.current.transcript, result.text)
+        s.current.segments.push(TranscriptCue {
+          start_ms: start_ms
+          end_ms: end_ms
+          text: result.text.clone()
+        })
       }
     }
   }
@@ -357,8 +451,20 @@ fn flush_transcript(mut s: State, force: bool)
   s.transcribing = false
 }
 
+fn persist_enhance_choice(mut s: State) needs { std.sys.Fs, std.sys.Env } {
+  let prefs = granola.enhance.Prefs {
+    backend: s.enhance_backend.clone()
+    openrouter_model: s.openrouter_model.clone()
+    local_model: s.local_model.clone()
+  }
+  if !granola.enhance.save_prefs(prefs) {
+    s.status = "Error: could not save the Enhance model choice"
+    s.save_state = .Error
+  }
+}
+
 fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
-  needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Clock, granola.capture.Wasapi, granola.transcribe.Whisper } {
+  needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Clock, granola.capture.Wasapi, granola.transcribe.Whisper, granola.enhance.Llm } {
   match msg {
     .StartMeeting => {
       s.recording = true
@@ -369,6 +475,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       }
       s.pcm_pending.clear()
       s.captured_samples = 0
+      s.transcribed_samples = resume_transcribed_samples(s.current)
       let config = granola.capture.CaptureConfig { source: s.source }
       match granola.capture.start(config) {
         .Ok(session) => {
@@ -384,10 +491,12 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         }
         .Err(.Unsupported) => {
           s.capturing = false
-          s.status = if granola.capture.is_macos() {
+          s.status = if granola.capture.is_linux() {
+            "Recording notes only — libpulse-simple.so.0 (PipeWire/PulseAudio) not found"
+          } else if granola.capture.is_macos() {
             "Recording notes only — system audio capture requires macOS 14.2+"
           } else {
-            "Recording notes only — audio capture requires Windows or macOS"
+            "Recording notes only — audio capture unavailable on this platform"
           }
         }
         .Err(.AccessDenied) => {
@@ -440,8 +549,12 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       s.current.notes = text
       s.save_state = .Idle
     }
+    .FocusNotes => {
+      cmds.focus(ui.key("root").child("body").child("main").child("notes-pad").child("notes"))
+    }
     .TranscriptChanged(text) => {
       s.current.transcript = text
+      s.current.segments.clear()
       s.save_state = .Idle
     }
     .TitleChanged(text) => {
@@ -467,6 +580,50 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         s.status = "Language: ${language_label(s.language)}"
       }
     }
+    .ToggleSettings => {
+      s.settings_open = !s.settings_open
+      if !s.settings_open { s.key_draft = "" }
+    }
+    .KeyChanged(text) => {
+      s.key_draft = text
+    }
+    .SaveKey => {
+      if granola.secrets.save(s.key_draft) {
+        s.key_draft = ""
+        s.key_saved = true
+        s.status = "OpenRouter API key saved"
+      } else if s.key_draft.trim() == "" {
+        s.status = "Paste an OpenRouter API key before saving"
+      } else {
+        s.status = "Error: could not save the OpenRouter API key"
+        s.save_state = .Error
+      }
+    }
+    .ClearKey => {
+      if granola.secrets.clear() {
+        s.key_draft = ""
+        s.key_saved = false
+        s.status = "OpenRouter API key cleared"
+      } else {
+        s.status = "Error: could not clear the OpenRouter API key"
+        s.save_state = .Error
+      }
+    }
+    .SetEnhanceBackend(i) => {
+      s.enhance_backend = granola.enhance.backend_from_index(i)
+      persist_enhance_choice(mut s)
+      s.status = "Enhance: ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}"
+    }
+    .SetOpenRouterModel(i) => {
+      s.openrouter_model = granola.enhance.openrouter_from_index(i)
+      persist_enhance_choice(mut s)
+      s.status = "Enhance: ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}"
+    }
+    .SetLocalModel(i) => {
+      s.local_model = granola.enhance.local_from_index(i)
+      persist_enhance_choice(mut s)
+      s.status = "Enhance: ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}"
+    }
     .TranscribePaste => {
       s.transcribing = true
       let result = granola.transcribe.from_text(s.current.transcript)
@@ -483,6 +640,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       if s.current.has_content() { upsert_current(mut s) }
       s.current = Meeting {}
       s.selected = .None
+      s.transcribed_samples = 0
       s.pane = .Notes
       s.status = "New meeting"
       s.save_state = .Idle
@@ -497,6 +655,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         if s.current.has_content() { upsert_current(mut s) }
         s.current = s.history[i].clone()
         s.selected = .Some(i)
+        s.transcribed_samples = resume_transcribed_samples(s.current)
         s.pane = .Notes
         s.status = "Loaded ${s.current.display_title()}"
         s.save_state = .Saved
@@ -513,6 +672,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
             if s.current.id == id {
               if s.recording { halt_capture(mut s) }
               s.current = Meeting {}
+              s.transcribed_samples = 0
               s.pane = .Notes
             }
             s.status = "Deleted meeting"
@@ -529,36 +689,75 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       s.enhancing = true
       let cleaned = granola.transcribe.from_text(s.current.transcript)
       s.current.transcript = cleaned.text
-      match granola.env.lookup("OPENROUTER_API_KEY") {
-        .Some(key) => {
-          s.status = "Enhancing with OpenRouter..."
+      let enhance_transcript = stamped_transcript(s.current)
+      if s.enhance_backend == "local" {
+        s.status = "Starting local ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}..."
+        let ready = granola.enhance.ensure_local(s.local_model)
+        if ready == "ready" {
+          s.status = "Enhancing locally..."
           try {
-            let result = enhance_notes(s.current.notes, s.current.transcript, key)?
+            let result = granola.enhance.enhance_local(s.current.notes, enhance_transcript)?
             s.current.enhanced = result
             s.pane = .Enhanced
             s.status = "Enhanced"
             upsert_current(mut s)
           } catch {
             http.ClientError.Request { .. } | http.ClientError.Response { .. } => {
-              s.status = "Error calling OpenRouter"
+              s.status = "Error calling the local model"
               s.current.enhanced = ""
               s.save_state = .Error
             }
             http.InvalidHeader.EmptyName | http.InvalidHeader.EmptyBearerToken => {
-              s.status = "Error: invalid OpenRouter header"
+              s.status = "Error: invalid local model header"
               s.current.enhanced = ""
               s.save_state = .Error
             }
             http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } => {
-              s.status = "Error: invalid OpenRouter header"
+              s.status = "Error: invalid local model header"
               s.current.enhanced = ""
               s.save_state = .Error
             }
           }
-        }
-        .None => {
-          s.status = "Error: OPENROUTER_API_KEY not set in the environment or .env"
+        } else if ready == "missing-runtime" || ready == "missing-model" {
+          s.status = "Error: run scripts/setup-llm.ps1 to install the local Qwen models"
           s.save_state = .Error
+        } else {
+          s.status = "Error: the local model server did not start"
+          s.save_state = .Error
+        }
+      } else {
+        match granola.secrets.load() {
+          .Some(key) => {
+            s.status = "Enhancing with ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}..."
+            try {
+              let result = granola.enhance.enhance_openrouter(s.current.notes, enhance_transcript, s.openrouter_model, key)?
+              s.current.enhanced = result
+              s.pane = .Enhanced
+              s.status = "Enhanced"
+              upsert_current(mut s)
+            } catch {
+              http.ClientError.Request { .. } | http.ClientError.Response { .. } => {
+                s.status = "Error calling OpenRouter"
+                s.current.enhanced = ""
+                s.save_state = .Error
+              }
+              http.InvalidHeader.EmptyName | http.InvalidHeader.EmptyBearerToken => {
+                s.status = "Error: invalid OpenRouter header"
+                s.current.enhanced = ""
+                s.save_state = .Error
+              }
+              http.InvalidHeader.BadNameByte { .. } | http.InvalidHeader.BadValueByte { .. } => {
+                s.status = "Error: invalid OpenRouter header"
+                s.current.enhanced = ""
+                s.save_state = .Error
+              }
+            }
+          }
+          .None => {
+            s.settings_open = true
+            s.status = "Error: add an OpenRouter API key in Settings"
+            s.save_state = .Error
+          }
         }
       }
       s.enhancing = false
@@ -594,16 +793,21 @@ fn boot() -> State needs { std.sys.Fs, std.sys.Env } {
       save_state = .Error
     }
   }
+  let prefs = granola.enhance.load_prefs()
   State {
     history: history
     status: status
     save_state: save_state
     data_dir: dir
+    key_saved: granola.secrets.has_key()
+    enhance_backend: prefs.backend
+    openrouter_model: prefs.openrouter_model
+    local_model: prefs.local_model
   }
 }
 
 pub fn main() -> u8 {
-  provide { ui.WindowHost, http.Client.Host, granola.capture.Wasapi, granola.transcribe.Whisper } {
+  provide { ui.WindowHost, http.Client.Host, granola.capture.Wasapi, granola.transcribe.Whisper, granola.enhance.Llm } {
     ui.app.run("müsli", 1200.0, 840.0, boot(), draw, on)
   }
 }
