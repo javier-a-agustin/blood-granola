@@ -52,6 +52,12 @@ if [[ -f "$ROOT/libgranola_whisper.dylib" ]]; then
   cp "$ROOT/libgranola_whisper.dylib" "$MACOS_DIR/libgranola_whisper.dylib"
 fi
 
+mkdir -p "$CONTENTS/Resources/models" "$MACOS_DIR/models"
+if [[ -f "$ROOT/models/ggml-base.bin" ]]; then
+  cp "$ROOT/models/ggml-base.bin" "$CONTENTS/Resources/models/ggml-base.bin"
+  cp "$ROOT/models/ggml-base.bin" "$MACOS_DIR/models/ggml-base.bin"
+fi
+
 cat > "$CONTENTS/Info.plist" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -121,4 +127,4 @@ fi
 
 echo "Bundled: $DEST (signed with: $SIGN_ID)"
 echo "Run from repo root (reads .env and models/): ./dist/müsli.app/Contents/MacOS/musli"
-echo "Or launch via Finder / open: open \"$DEST\""
+echo "Finder / open also works when the bundle includes models/ggml-base.bin: open \"$DEST\""

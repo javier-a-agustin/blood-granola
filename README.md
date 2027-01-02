@@ -71,7 +71,7 @@ bash scripts/bundle-macos.sh
 ./dist/müsli.app/Contents/MacOS/musli
 ```
 
-Running the bundled binary from the repo root reads `.env`, `.env.local`, and `models/ggml-base.bin` while still giving macOS the `.app` bundle's `Info.plist` for permissions. Set `MUSLI_CODESIGN_ID` (or create a `"müsli Local Dev"` code-signing cert) if you want macOS TCC grants to persist across rebuilds. Run native Objective-C capture tests without triggering TCC dialogs via `bash scripts/test-native-capture.sh`.
+The bundle copies `models/ggml-base.bin` into the `.app`, so Finder launch can still find the local Whisper model. Running from the repo root also reads `.env` and `.env.local`. Set `MUSLI_CODESIGN_ID` (or create a `"müsli Local Dev"` code-signing cert) if you want macOS TCC grants to persist across rebuilds. Run native Objective-C capture tests without triggering TCC dialogs via `bash scripts/test-native-capture.sh`.
 
 Save the OpenRouter API key from the app: open **Settings**, paste the key, and choose **Save key**. The key is stored as `openrouter.key` in the müsli data directory. It is not read from `.env`, and it is not written into `meetings.json`. After save, the field is cleared and the window shows **Key saved**. **Clear key** removes the saved file.
 
@@ -165,7 +165,7 @@ The OpenRouter key is saved from Settings into the müsli data directory. It is 
 
 whisper.cpp is vendored as the `vendor/whisper.cpp` submodule, pinned at `v1.9.6`. `scripts/setup-whisper.ps1` (Windows, CPU) and `scripts/setup-whisper.sh` (macOS with embedded Metal + Accelerate, or Linux CPU) build that tree, link `native/whisper_bridge.c` into the shared library, and download `models/ggml-base.bin`. `native/whisper_shim.c` loads the bridge at runtime so the default Blood build does not need whisper headers.
 
-The app looks for `models/ggml-base.bin` and `granola_whisper.dll` / `libgranola_whisper.dylib` / `libgranola_whisper.so` in the project directory (and beside the executable on macOS). `WHISPER_MODEL` and `GRANOLA_WHISPER_LIB` still override those paths. The model stays loaded for the meeting and is released on Stop.
+The app looks for `models/ggml-base.bin` and `granola_whisper.dll` / `libgranola_whisper.dylib` / `libgranola_whisper.so` in the working directory, beside the executable, and in a macOS `.app` `Resources/models` folder. `WHISPER_MODEL` and `GRANOLA_WHISPER_LIB` still override those paths. The model stays loaded for the meeting and is released on Stop.
 
 ## Architecture
 

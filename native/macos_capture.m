@@ -158,6 +158,37 @@ static int wait_atomic_flag(atomic_int *flag, double timeout_sec) {
     return 1;
 }
 
+// Heap wait state so an async completion handler can finish after the caller times out.
+typedef struct {
+    atomic_int done;
+} HeapFlag;
+
+static HeapFlag *heap_flag_new(void) {
+    return (HeapFlag *)calloc(1, sizeof(HeapFlag));
+}
+
+static void heap_flag_release_when_done(HeapFlag *flag) {
+    if (!flag) return;
+    if (atomic_load_explicit(&flag->done, memory_order_acquire) != 0) {
+        free(flag);
+        return;
+    }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        while (atomic_load_explicit(&flag->done, memory_order_acquire) == 0) {
+            usleep(10000);
+        }
+        free(flag);
+    });
+}
+
+static void pump_run_loop_slice(void) {
+    if ([NSThread isMainThread]) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+    } else {
+        usleep(10000);
+    }
+}
+
 typedef struct {
     double rate;
     int channels;
@@ -315,17 +346,34 @@ static int request_mic_permission(void) {
             status == AVAuthorizationStatusRestricted) {
             return WASAPI_ERR_DENIED;
         }
-        __block atomic_int done = 0;
-        __block atomic_int granted_val = 0;
+        HeapFlag *done = heap_flag_new();
+        atomic_int *granted_val = (atomic_int *)calloc(1, sizeof(atomic_int));
+        if (!done || !granted_val) {
+            free(done);
+            free(granted_val);
+            return WASAPI_ERR_INIT;
+        }
         [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio
                                  completionHandler:^(BOOL granted) {
-            atomic_store_explicit(&granted_val, granted ? 1 : 0, memory_order_release);
-            atomic_store_explicit(&done, 1, memory_order_release);
+            atomic_store_explicit(granted_val, granted ? 1 : 0, memory_order_release);
+            atomic_store_explicit(&done->done, 1, memory_order_release);
         }];
-        if (!wait_atomic_flag(&done, 120.0)) return WASAPI_ERR_INIT;
-        return atomic_load_explicit(&granted_val, memory_order_acquire)
-            ? WASAPI_OK
-            : WASAPI_ERR_DENIED;
+        if (!wait_atomic_flag(&done->done, 120.0)) {
+            HeapFlag *grant_done = done;
+            atomic_int *grant_val = granted_val;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                while (atomic_load_explicit(&grant_done->done, memory_order_acquire) == 0) {
+                    usleep(10000);
+                }
+                free(grant_val);
+                free(grant_done);
+            });
+            return WASAPI_ERR_INIT;
+        }
+        int granted = atomic_load_explicit(granted_val, memory_order_acquire);
+        heap_flag_release_when_done(done);
+        free(granted_val);
+        return granted ? WASAPI_OK : WASAPI_ERR_DENIED;
     }
 }
 
@@ -658,11 +706,15 @@ static int open_tap_loopback(void) {
                 atomic_store_explicit(&s->started, start_st == noErr ? 1 : -1, memory_order_release);
             });
 
-            wait_atomic_flag(&s->started, 0.25);
-            if (atomic_load_explicit(&s->started, memory_order_acquire) == -1) {
+            // Permission dialogs can outlast a short wait. Do not report capture
+            // as open until AudioDeviceStart has actually succeeded.
+            if (!wait_atomic_flag(&s->started, 120.0) ||
+                atomic_load_explicit(&s->started, memory_order_acquire) != 1) {
+                int started = atomic_load_explicit(&s->started, memory_order_acquire);
                 OSStatus err_st = (OSStatus)atomic_load_explicit(&s->start_status, memory_order_acquire);
                 close_tap_loopback();
-                return map_tap_status(err_st);
+                if (started == -1) return map_tap_status(err_st);
+                return WASAPI_ERR_INIT;
             }
             return WASAPI_OK;
         }
@@ -794,12 +846,15 @@ static void close_sck_loopback(void) {
 
         if (del) del.owner = NULL;
         if (stream) {
-            __block atomic_int stop_done = 0;
-            [stream stopCaptureWithCompletionHandler:^(NSError *err) {
-                (void)err;
-                atomic_store_explicit(&stop_done, 1, memory_order_release);
-            }];
-            wait_atomic_flag(&stop_done, 2.0);
+            HeapFlag *stop_done = heap_flag_new();
+            if (stop_done) {
+                [stream stopCaptureWithCompletionHandler:^(NSError *err) {
+                    (void)err;
+                    atomic_store_explicit(&stop_done->done, 1, memory_order_release);
+                }];
+                wait_atomic_flag(&stop_done->done, 2.0);
+                heap_flag_release_when_done(stop_done);
+            }
         }
         if (audio_q) {
             // Drain any callback already queued before freeing the ring.
@@ -816,22 +871,47 @@ static int open_sck_loopback(void) {
         @autoreleasepool {
             if (!CGPreflightScreenCaptureAccess()) {
                 CGRequestScreenCaptureAccess();
+                NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:120.0];
+                while (!CGPreflightScreenCaptureAccess()) {
+                    if ([deadline timeIntervalSinceNow] <= 0.0) return WASAPI_ERR_DENIED;
+                    pump_run_loop_slice();
+                }
             }
 
-            __block SCDisplay *display = nil;
-            __block BOOL denied = NO;
-            __block atomic_int content_done = 0;
+            typedef struct {
+                atomic_int done;
+                atomic_int denied;
+                void *display_ref;
+            } SckContentWait;
+            SckContentWait *content_wait = (SckContentWait *)calloc(1, sizeof(SckContentWait));
+            if (!content_wait) return WASAPI_ERR_INIT;
             [SCShareableContent getShareableContentExcludingDesktopWindows:YES
                                                        onScreenWindowsOnly:YES
                                                          completionHandler:^(SCShareableContent *content, NSError *error) {
                 if (content && !error && content.displays.count > 0) {
-                    display = content.displays.firstObject;
+                    SCDisplay *found = content.displays.firstObject;
+                    content_wait->display_ref = (__bridge_retained void *)found;
                 } else if (error) {
-                    denied = YES;
+                    atomic_store_explicit(&content_wait->denied, 1, memory_order_release);
                 }
-                atomic_store_explicit(&content_done, 1, memory_order_release);
+                atomic_store_explicit(&content_wait->done, 1, memory_order_release);
             }];
-            if (!wait_atomic_flag(&content_done, 5.0)) return WASAPI_ERR_INIT;
+            if (!wait_atomic_flag(&content_wait->done, 5.0)) {
+                SckContentWait *abandoned = content_wait;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    while (atomic_load_explicit(&abandoned->done, memory_order_acquire) == 0) {
+                        usleep(10000);
+                    }
+                    if (abandoned->display_ref) {
+                        CFBridgingRelease(abandoned->display_ref);
+                    }
+                    free(abandoned);
+                });
+                return WASAPI_ERR_INIT;
+            }
+            SCDisplay *display = content_wait->display_ref ? CFBridgingRelease(content_wait->display_ref) : nil;
+            int denied = atomic_load_explicit(&content_wait->denied, memory_order_acquire);
+            free(content_wait);
             if (!display) return denied ? WASAPI_ERR_DENIED : WASAPI_ERR_DEVICE;
 
             SckSession *s = (SckSession *)calloc(1, sizeof(SckSession));
@@ -877,15 +957,35 @@ static int open_sck_loopback(void) {
             s->stream_ref = (__bridge_retained void *)stream;
             g_sck = s;
 
-            __block NSError *start_err = nil;
-            __block atomic_int start_done = 0;
+            typedef struct {
+                atomic_int done;
+                void *error_ref;
+            } SckStartWait;
+            SckStartWait *start_wait = (SckStartWait *)calloc(1, sizeof(SckStartWait));
+            if (!start_wait) {
+                close_sck_loopback();
+                return WASAPI_ERR_INIT;
+            }
             [stream startCaptureWithCompletionHandler:^(NSError *error) {
-                start_err = error;
-                atomic_store_explicit(&start_done, 1, memory_order_release);
+                if (error) start_wait->error_ref = (__bridge_retained void *)error;
+                atomic_store_explicit(&start_wait->done, 1, memory_order_release);
             }];
-            if (!wait_atomic_flag(&start_done, 5.0) || start_err != nil) {
-                BOOL is_denied = (start_err != nil &&
-                                  [start_err.domain isEqualToString:SCStreamErrorDomain] &&
+            if (!wait_atomic_flag(&start_wait->done, 5.0)) {
+                SckStartWait *abandoned = start_wait;
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    while (atomic_load_explicit(&abandoned->done, memory_order_acquire) == 0) {
+                        usleep(10000);
+                    }
+                    if (abandoned->error_ref) CFBridgingRelease(abandoned->error_ref);
+                    free(abandoned);
+                });
+                close_sck_loopback();
+                return WASAPI_ERR_INIT;
+            }
+            NSError *start_err = start_wait->error_ref ? CFBridgingRelease(start_wait->error_ref) : nil;
+            free(start_wait);
+            if (start_err != nil) {
+                BOOL is_denied = ([start_err.domain isEqualToString:SCStreamErrorDomain] &&
                                   start_err.code == SCStreamErrorUserDeclined);
                 close_sck_loopback();
                 return is_denied ? WASAPI_ERR_DENIED : WASAPI_ERR_INIT;
