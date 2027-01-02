@@ -78,21 +78,64 @@ fn file_present(path: str) -> bool needs { std.sys.Fs } {
   std.sys.Fs.exists(path) ?? false
 }
 
+fn parent_or_empty(path: str) -> str {
+  if path == "" { return "" }
+  try {
+    std.path.parent(path)?
+  } catch {
+    std.NotFound => ""
+  }
+}
+
+fn exe_dir() -> str needs { std.sys.Env } {
+  match std.os.argv0_bytes() {
+    .Some(raw) => parent_or_empty(raw.into_str_lossy())
+    .None => ""
+  }
+}
+
+fn first_existing(candidates: Vec<str>) -> str needs { std.sys.Fs } {
+  for i in 0..candidates.len() {
+    let path = candidates[i].clone()
+    if file_present(path) { return path }
+  }
+  ""
+}
+
+fn push_near_exe(mut out: Vec<str>, name: str) needs { std.sys.Env } {
+  let dir = exe_dir()
+  let hops: u64 = 0
+  while dir != "" && hops < 6 {
+    out.push(std.path.join(dir, name))
+    out.push(std.path.join(dir, std.path.join("models", name)))
+    out.push(std.path.join(std.path.join(dir, "Resources"), std.path.join("models", name)))
+    dir = parent_or_empty(dir)
+    hops = hops + 1
+  }
+}
+
 fn resolve_model() -> str needs { std.sys.Env, std.sys.Fs } {
   let env = env_or_empty("WHISPER_MODEL")
   if env != "" { return env }
-  if file_present("models/ggml-base.bin") { return "models/ggml-base.bin" }
-  if file_present("models/ggml-base.en.bin") { return "models/ggml-base.en.bin" }
-  ""
+  let candidates: Vec<str> = []
+  candidates.push("models/ggml-base.bin")
+  candidates.push("models/ggml-base.en.bin")
+  push_near_exe(mut candidates, "ggml-base.bin")
+  push_near_exe(mut candidates, "ggml-base.en.bin")
+  first_existing(candidates)
 }
 
 fn resolve_lib() -> str needs { std.sys.Env, std.sys.Fs } {
   let env = env_or_empty("GRANOLA_WHISPER_LIB")
   if env != "" { return env }
-  if file_present("granola_whisper.dll") { return "granola_whisper.dll" }
-  if file_present("libgranola_whisper.so") { return "libgranola_whisper.so" }
-  if file_present("libgranola_whisper.dylib") { return "libgranola_whisper.dylib" }
-  ""
+  let candidates: Vec<str> = []
+  candidates.push("granola_whisper.dll")
+  candidates.push("libgranola_whisper.so")
+  candidates.push("libgranola_whisper.dylib")
+  push_near_exe(mut candidates, "granola_whisper.dll")
+  push_near_exe(mut candidates, "libgranola_whisper.so")
+  push_near_exe(mut candidates, "libgranola_whisper.dylib")
+  first_existing(candidates)
 }
 
 fn normalize_language(language: str) -> str {

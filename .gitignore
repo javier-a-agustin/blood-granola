@@ -1,6 +1,8 @@
 # Blood
 .blood/
+.blood-build/
 /granola
+/dist/
 *.exe
 *.dll
 *.obj

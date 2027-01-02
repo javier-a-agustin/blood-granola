@@ -1,6 +1,6 @@
 namespace granola
 
-/// Windows 11 desktop prototype for müsli, a meeting notepad similar to Granola.
+/// Desktop prototype for müsli (Windows 11, Linux, and macOS), a meeting notepad similar to Granola.
 /// Rough notes + transcript, optional capture/transcribe placeholders, Enhance via OpenRouter or a local Qwen model.
 /// The OpenRouter API key is saved from Settings into the app data dir. History is saved as JSON there.
 @derive(Eq)
@@ -239,7 +239,13 @@ fn draw(s: State, mut v: ui.View<Msg>) {
   let compact = vw < 1120.0
   let sidebar_w = if vw < 900.0 { 200.0 } else { 248.0 }
   let theme = ui.Theme.dark()
-  let root_style = v.style(ui.Style { bg: .Some(theme.bg), pad: ui.Insets.all(16.0) })
+  // Leave room for macOS full-size-content-view traffic lights in the titlebar.
+  let root_pad = if granola.capture.is_macos() {
+    ui.Insets { left: 16.0, top: 38.0, right: 16.0, bottom: 16.0 }
+  } else {
+    ui.Insets.all(16.0)
+  }
+  let root_style = v.style(ui.Style { bg: .Some(theme.bg), pad: root_pad })
   let side_style = v.style(ui.Style { bg: .Some(theme.surface), pad: ui.Insets.all(12.0), radius: 10.0 })
   let pane_style = v.style(ui.Style { bg: .Some(theme.surface), pad: ui.Insets.all(14.0), radius: 10.0 })
   let muted = v.style(ui.Style { color: .Some(theme.muted), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
@@ -259,8 +265,16 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     pad: ui.Insets.xy(0.0, 4.0)
   })
   let notes_spec = ui.FieldSpec { style: notes_field_st, font: .Some(ui.Font.sized(15.0, ui.FACE_REGULAR)) }
-  let title_spec = ui.FieldSpec { style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
-  let paste_spec = ui.FieldSpec { style: field_st }
+  let title_spec = if granola.capture.is_macos() {
+    ui.FieldSpec { h: .Fixed { pt: 42.0 }, style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
+  } else {
+    ui.FieldSpec { style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
+  }
+  let paste_spec = if granola.capture.is_macos() {
+    ui.FieldSpec { h: .Fixed { pt: 38.0 }, style: field_st }
+  } else {
+    ui.FieldSpec { style: field_st }
+  }
 
   v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_style }) { mut v =>
     v.row("top", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
@@ -479,13 +493,19 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
           s.capturing = false
           s.status = if granola.capture.is_linux() {
             "Recording notes only — libpulse-simple.so.0 (PipeWire/PulseAudio) not found"
+          } else if granola.capture.is_macos() {
+            "Recording notes only — system audio capture requires macOS 14.2+"
           } else {
             "Recording notes only — audio capture unavailable on this platform"
           }
         }
         .Err(.AccessDenied) => {
           s.capturing = false
-          s.status = "Recording without capture — microphone access was denied"
+          s.status = match s.source {
+            .Mic => "Recording without capture — microphone access was denied"
+            .Loopback => "Recording without capture — system audio access was denied"
+            .Both => "Recording without capture — microphone or system audio access was denied"
+          }
         }
         .Err(_) => {
           s.capturing = false

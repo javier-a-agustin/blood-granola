@@ -16,6 +16,7 @@
 // the consent prompt.
 //
 // On Linux, capture is implemented in native/linux_capture.c (PulseAudio/PipeWire).
+// On macOS, capture is implemented in native/macos_capture.m (CoreAudio).
 // Other non-Windows builds compile the stub below so check/build still work.
 
 #include <stdint.h>
@@ -34,7 +35,9 @@ enum {
     WASAPI_ERR_DENIED = -7
 };
 
-#ifdef __linux__
+#ifdef __APPLE__
+// macOS capture is implemented in native/macos_capture.m (CoreAudio + AudioToolbox).
+#elif defined(__linux__)
 // Linux capture is implemented in native/linux_capture.c (PulseAudio/PipeWire).
 #elif !defined(_WIN32)
 

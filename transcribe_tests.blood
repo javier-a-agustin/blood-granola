@@ -18,3 +18,11 @@ test "append_chunk joins with newline" {
   assert a == "one\ntwo"
   assert append_chunk("", "x") == "x"
 }
+
+test "resolve_model finds the cwd multilingual model" {
+  provide { std.sys.MemFs, std.sys.Env.Empty } {
+    std.sys.Fs.make_dir_all("models")?
+    std.sys.write_text("models/ggml-base.bin", "model")?
+    assert resolve_model() == "models/ggml-base.bin"
+  }
+}

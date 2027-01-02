@@ -1,7 +1,8 @@
-// Optional whisper.cpp bridge. Built by scripts/setup-whisper.ps1 against the
-// vendored tree in vendor/whisper.cpp, producing granola_whisper.dll.
+// Optional whisper.cpp bridge. Built by scripts/setup-whisper.ps1 (Windows)
+// or scripts/setup-whisper.sh (macOS/Linux) against vendor/whisper.cpp.
 //
-// CPU-only. Language is "auto", "en", or "es". The model stays loaded until
+// Language is "auto", "en", or "es". Uses Metal on macOS when available (with
+// CPU fallback) and CPU elsewhere. The model stays loaded until
 // granola_whisper_close.
 
 #include "whisper.h"
@@ -12,7 +13,7 @@
 #ifdef _WIN32
 #define GRANOLA_EXPORT __declspec(dllexport)
 #else
-#define GRANOLA_EXPORT
+#define GRANOLA_EXPORT __attribute__((visibility("default")))
 #endif
 
 #ifdef __cplusplus
@@ -30,8 +31,17 @@ GRANOLA_EXPORT int granola_whisper_open(const char *model_path) {
         g_ctx = NULL;
     }
     struct whisper_context_params cparams = whisper_context_default_params();
+#ifdef __APPLE__
+    cparams.use_gpu = true;
+    g_ctx = whisper_init_from_file_with_params(model_path, cparams);
+    if (!g_ctx) {
+        cparams.use_gpu = false;
+        g_ctx = whisper_init_from_file_with_params(model_path, cparams);
+    }
+#else
     cparams.use_gpu = false;
     g_ctx = whisper_init_from_file_with_params(model_path, cparams);
+#endif
     if (!g_ctx) {
         g_model[0] = 0;
         return -1;
