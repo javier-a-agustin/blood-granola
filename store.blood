@@ -1,4 +1,4 @@
-namespace granola.store
+namespace musli.store
 
 /// Persistent meeting history as one JSON list on disk.
 ///
@@ -13,7 +13,7 @@ namespace granola.store
 @derive(std.Json)
 pub struct HistoryFile {
   version: u64 = 1
-  meetings: Vec<granola.Meeting> = []
+  meetings: Vec<musli.Meeting> = []
 }
 
 @derive(Copy)
@@ -23,11 +23,11 @@ pub enum StoreError {
 }
 
 fn custom_data_dir() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
-  match granola.env.lookup("MUSLI_DATA") {
+  match musli.env.lookup("MUSLI_DATA") {
     .Some(custom) => return .Some(custom)
     .None => ()
   }
-  granola.env.lookup("BLOOD_GRANOLA_DATA")
+  musli.env.lookup("BLOOD_GRANOLA_DATA")
 }
 
 pub fn data_dir() -> str needs { std.sys.Env, std.sys.Fs } {
@@ -77,7 +77,7 @@ pub fn ensure_dir() -> bool needs { std.sys.Fs, std.sys.Env } {
 /// Older prototype path: a bare JSON array in the working directory.
 pub const LEGACY_PATH: str = "granola_history.json"
 
-fn stamp_legacy_ids(move meetings: Vec<granola.Meeting>) -> Vec<granola.Meeting> {
+fn stamp_legacy_ids(move meetings: Vec<musli.Meeting>) -> Vec<musli.Meeting> {
   for i in 0..meetings.len() {
     if meetings[i].id == "" {
       let id = "legacy-"
@@ -88,7 +88,7 @@ fn stamp_legacy_ids(move meetings: Vec<granola.Meeting>) -> Vec<granola.Meeting>
   meetings
 }
 
-fn load_legacy() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs } {
+fn load_legacy() -> (Vec<musli.Meeting>, Option<StoreError>) needs { std.sys.Fs } {
   let present = std.sys.Fs.exists(LEGACY_PATH) ?? false
   if !present { return ([], .None) }
   let text = try {
@@ -99,14 +99,14 @@ fn load_legacy() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.F
   }
   if text.trim() == "" { return ([], .None) }
   try {
-    let meetings = std.json.decode<Vec<granola.Meeting>>(text)?
+    let meetings = std.json.decode<Vec<musli.Meeting>>(text)?
     (stamp_legacy_ids(move meetings), .None)
   } catch {
     std.json.Bad { .. } => ([], .Some(.BadJson))
   }
 }
 
-fn load_history_file(path: str) -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs } {
+fn load_history_file(path: str) -> (Vec<musli.Meeting>, Option<StoreError>) needs { std.sys.Fs } {
   let text = try {
     std.sys.Fs.read_text(path)?
   } catch {
@@ -127,7 +127,7 @@ fn load_history_file(path: str) -> (Vec<granola.Meeting>, Option<StoreError>) ne
 /// `blood-granola` history path, then import `granola_history.json` from
 /// the working directory (the previous prototype format).
 /// Corrupt JSON yields an empty list and `.BadJson`.
-pub fn load() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs, std.sys.Env } {
+pub fn load() -> (Vec<musli.Meeting>, Option<StoreError>) needs { std.sys.Fs, std.sys.Env } {
   let path = history_path()
   let present = std.sys.Fs.exists(path) ?? false
   if present { return load_history_file(path) }
@@ -144,7 +144,7 @@ pub fn load() -> (Vec<granola.Meeting>, Option<StoreError>) needs { std.sys.Fs, 
   load_legacy()
 }
 
-pub fn save(meetings: Vec<granola.Meeting>) -> bool needs { std.sys.Fs, std.sys.Env } {
+pub fn save(meetings: Vec<musli.Meeting>) -> bool needs { std.sys.Fs, std.sys.Env } {
   if !ensure_dir() { return false }
   let file = HistoryFile { version: 1, meetings: meetings.clone() }
   let encoded = std.json.encode<HistoryFile>(file)
@@ -157,7 +157,7 @@ pub fn save(meetings: Vec<granola.Meeting>) -> bool needs { std.sys.Fs, std.sys.
   }
 }
 
-pub fn upsert(move meetings: Vec<granola.Meeting>, move meeting: granola.Meeting) -> Vec<granola.Meeting> {
+pub fn upsert(move meetings: Vec<musli.Meeting>, move meeting: musli.Meeting) -> Vec<musli.Meeting> {
   if meeting.id == "" { return meetings }
   for i in 0..meetings.len() {
     if meetings[i].id == meeting.id {
@@ -169,15 +169,15 @@ pub fn upsert(move meetings: Vec<granola.Meeting>, move meeting: granola.Meeting
   meetings
 }
 
-pub fn remove_id(meetings: Vec<granola.Meeting>, id: str) -> Vec<granola.Meeting> {
-  let kept: Vec<granola.Meeting> = []
+pub fn remove_id(meetings: Vec<musli.Meeting>, id: str) -> Vec<musli.Meeting> {
+  let kept: Vec<musli.Meeting> = []
   for m in meetings {
     if m.id != id { kept.push(m.clone()) }
   }
   kept
 }
 
-pub fn find_index(meetings: Vec<granola.Meeting>, id: str) -> Option<u64> {
+pub fn find_index(meetings: Vec<musli.Meeting>, id: str) -> Option<u64> {
   for i in 0..meetings.len() {
     if meetings[i].id == id { return .Some(i) }
   }

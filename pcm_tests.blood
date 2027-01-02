@@ -1,4 +1,4 @@
-namespace granola.pcm
+namespace musli.pcm
 
 test "downmix stereo averages channels" {
   let stereo: Vec<i16> = [1000i16, 3000i16, -2000i16, 2000i16]

@@ -14,7 +14,7 @@ Written primarily in the [Blood](https://github.com/anomalyco/blood) programming
 - [x] Notepad-first notes, with Transcript and Enhanced tabs
 - [x] Status: recording while live, plus saved / save error
 - [x] Capture source as Mic / System / Both
-- [x] LLM note enhancement from notes + transcript, with a UI choice of OpenRouter or a local Qwen model
+- [x] LLM note enhancement from notes + transcript, with a UI choice of OpenRouter or a local Qwen model (local Qwen currently on Windows)
 - [x] Persistent meeting history as JSON via `std.sys.Fs`
 - [x] Audio capture: Windows WASAPI (`native/wasapi_shim.c`), Linux PulseAudio/PipeWire (`native/linux_capture.c` via `dlopen("libpulse-simple.so.0")` on `@DEFAULT_SOURCE@` and `@DEFAULT_MONITOR@`), and macOS CoreAudio (`native/macos_capture.m`): mic, system loopback, or both, returned as 16 kHz mono int16
 - [x] Transcription: local whisper.cpp (`base`, Auto / English / Spanish), otherwise OpenRouter `/api/v1/audio/transcriptions`, otherwise the offline placeholder
@@ -22,7 +22,7 @@ Written primarily in the [Blood](https://github.com/anomalyco/blood) programming
 
 Blood `pkg/ui` runs natively on macOS (AppKit + Metal + CoreText) and experimentally on Windows (Win32 + Direct3D 12 + DirectWrite); Linux uses Wayland/X11 + `wgpu-native` (Vulkan) + HarfBuzz/FreeType. `pkg/audio` is processing-only; capture uses native shims over WASAPI (Windows), `libpulse-simple.so.0` (Linux), and CoreAudio (macOS).
 
-The WASAPI and macOS CoreAudio paths compile. Local Whisper has been run on Windows with the multilingual `base` model for English and Spanish; `scripts/setup-whisper.sh` builds a Metal + Accelerate dylib on macOS.
+Windows, Linux, and macOS capture paths compile. Local Whisper has been run on Windows with the multilingual `base` model for English and Spanish. `scripts/setup-whisper.sh` builds a CPU `.so` on Linux and a Metal + Accelerate `.dylib` on macOS. Local Enhance with Qwen currently runs on Windows only.
 
 ## Requirements
 
@@ -33,11 +33,11 @@ The WASAPI and macOS CoreAudio paths compile. Local Whisper has been run on Wind
   - Linux: Clang 19+, `wgpu-native` v29 in `/usr/local` (`include/webgpu/{webgpu.h,wgpu.h}` and `lib/libwgpu_native.so`), dev libraries for Wayland, XCB, `xkbcommon`, FreeType, HarfBuzz, and Fontconfig, plus `libpulse-simple.so.0` (`pipewire-pulse` or PulseAudio) at runtime for audio capture
   - macOS: Xcode Command Line Tools (Clang 16.3+), plus CMake (`brew install cmake`) for local Whisper
 - OpenRouter API key, saved from Settings, for OpenRouter enhancement and for transcription when local Whisper is not set up
-- For local Enhance: run `scripts/setup-llm.ps1` once to download llama-server and the Qwen 3B / 4B models
+- For local Enhance on Windows: run `scripts/setup-llm.ps1` once to download llama-server and the Qwen 3B / 4B models
 - Git submodules: `vendor/whisper.cpp` is pinned in this repo
 - CMake (Visual Studio Build Tools on Windows, system `cmake` on Linux, or Homebrew `cmake` on macOS) to build the local Whisper bridge
 
-Linux can `blood check`, `blood test`, and `blood build`, and captures mic (`@DEFAULT_SOURCE@`), system audio (`@DEFAULT_MONITOR@`), or both through `native/linux_capture.c` whenever `libpulse-simple.so.0` (PulseAudio or `pipewire-pulse`) is present at runtime.
+All three platforms can `blood check`, `blood test`, and `blood build`. Capture needs the platform audio stack: WASAPI on Windows, `libpulse-simple.so.0` (PulseAudio or `pipewire-pulse`) on Linux, and CoreAudio / ScreenCaptureKit on macOS.
 
 ## Build and run
 
@@ -48,7 +48,7 @@ blood test
 blood build
 ```
 
-whisper.cpp is vendored as a git submodule. Blood FFI compiles the C shim; the C++ engine is built by the setup script below. After that, the app finds `granola_whisper.dll` and `models/ggml-base.bin` on its own. Clone with `--recurse-submodules`, or run the submodule command above.
+whisper.cpp is vendored as a git submodule. Blood FFI compiles the C shim; the C++ engine is built by the setup script below. After that, the app finds the platform Whisper bridge (`granola_whisper.dll`, `libgranola_whisper.so`, or `libgranola_whisper.dylib`) and `models/ggml-base.bin` on its own. Clone with `--recurse-submodules`, or run the submodule command above.
 
 On Windows, build the local Whisper bridge and download the multilingual model:
 
@@ -62,7 +62,7 @@ On Linux or macOS:
 bash scripts/setup-whisper.sh
 ```
 
-`blood build` compiles `native/wasapi_shim.c`, `native/mic_permission.c`, and `native/whisper_shim.c` (plus `native/linux_capture.c` on Linux and `native/macos_capture.m` on macOS). On Windows it links `ole32` and `user32`; on Linux it links `dl` and `pthread` and loads `libpulse-simple.so.0` at runtime; on macOS it links `CoreAudio`, `AudioToolbox`, `AVFoundation`, `CoreGraphics`, `CoreMedia`, `Foundation`, and `ScreenCaptureKit`. The Windows shim defines the WASAPI COM GUIDs itself, so `uuid.lib` is not required.
+`blood build` compiles `native/wasapi_shim.c`, `native/mic_permission.c`, `native/whisper_shim.c`, and `native/llm_shim.c` (plus `native/linux_capture.c` on Linux and `native/macos_capture.m` on macOS). On Windows it links `ole32` and `user32`; on Linux it links `dl` and `pthread` and loads `libpulse-simple.so.0` at runtime; on macOS it links `CoreAudio`, `AudioToolbox`, `AVFoundation`, `CoreGraphics`, `CoreMedia`, `Foundation`, and `ScreenCaptureKit`. The Windows shim defines the WASAPI COM GUIDs itself, so `uuid.lib` is not required.
 
 On macOS, build a signed `.app` bundle with `NSMicrophoneUsageDescription`, `NSAudioCaptureUsageDescription`, and `NSScreenCaptureUsageDescription` in `Info.plist` so macOS TCC prompts cleanly for permissions:
 
@@ -75,9 +75,11 @@ The bundle copies `models/ggml-base.bin` into the `.app`, so Finder launch can s
 
 Save the OpenRouter API key from the app: open **Settings**, paste the key, and choose **Save key**. The key is stored as `openrouter.key` in the müsli data directory. It is not read from `.env`, and it is not written into `meetings.json`. After save, the field is cleared and the window shows **Key saved**. **Clear key** removes the saved file.
 
-```powershell
+```bash
 blood run
 ```
+
+On Windows you can also use `blood run` from PowerShell. On macOS, `bash scripts/bundle-macos.sh` builds `dist/müsli.app` when you want Finder launch and the TCC usage strings.
 
 `.env` is still used for optional machine settings. The app reads `.env`, then `.env.local`. A variable already set in the process environment wins over both files. `.env` and `.env.local` are gitignored.
 
@@ -87,7 +89,11 @@ Optional data directory override, in the shell or in `.env`:
 $env:MUSLI_DATA = "D:\musli-data"
 ```
 
-**Mic / System / Both** chooses microphone, system loopback, or both. **Start meeting** asks Windows for microphone access when the source includes the mic, then opens WASAPI and polls every 200 ms. If Windows needs a decision, it shows the consent prompt. Captured audio is kept as 16 kHz mono PCM. About every 8 seconds, and again on **Stop**, that PCM is transcribed and appended to the transcript.
+```bash
+export MUSLI_DATA="$HOME/musli-data"
+```
+
+**Mic / System / Both** chooses microphone, system loopback, or both. **Start meeting** opens the platform capture backend and polls every 200 ms. Windows asks for microphone access when the source includes the mic. macOS asks for microphone access, and for system audio it asks for System Audio Recording (or Screen & System Audio Recording on the ScreenCaptureKit fallback). Linux uses the default PulseAudio/PipeWire source and monitor. Captured audio is kept as 16 kHz mono PCM. About every 8 seconds, and again on **Stop**, that PCM is transcribed and appended to the transcript.
 
 **Enhance** uses the backend and model chosen in the row above the action buttons. The choice is saved in the müsli data directory as `enhance.json`.
 
@@ -96,9 +102,9 @@ $env:MUSLI_DATA = "D:\musli-data"
 - **Local** + **Qwen 3B** runs Qwen2.5-3B-Instruct Q4_K_M on this machine. Qwen3 has no 3B instruct size, so the 3B choice is the Qwen2.5 instruct model.
 - **Local** + **Qwen 4B** runs Qwen3-4B-Instruct-2507 Q4_K_M on this machine.
 
-Local Enhance needs `scripts/setup-llm.ps1` once. That script downloads the Windows CPU `llama-server` build and both GGUF files. The first local Enhance starts `llama-server` on `127.0.0.1:18765`.
+Local Enhance currently needs Windows and `scripts/setup-llm.ps1`. That script downloads the Windows CPU `llama-server` build and both GGUF files. The first local Enhance starts `llama-server` on `127.0.0.1:18765`. On Linux and macOS, use OpenRouter for Enhance.
 
-The window keeps a dark theme. The sidebar lists meetings by title and date. Notes is the main writing surface. Transcript and Enhanced sit in tabs. Windows desktop text fields are single-line, so notes flatten line breaks to spaces. The transcript tab shows captured line breaks as wrapped read-only text, with a paste field underneath while the transcript is short enough to edit on one line. A long meeting keeps the scroll view and the action buttons; the paste field is hidden so those button labels stay visible.
+The window keeps a dark theme. The sidebar lists meetings by title and date. Notes is the main writing surface. Transcript and Enhanced sit in tabs. Desktop text fields are single-line, so notes flatten line breaks to spaces. The transcript tab shows captured line breaks as wrapped read-only text, with a paste field underneath while the transcript is short enough to edit on one line. A long meeting keeps the scroll view and the action buttons; the paste field is hidden so those button labels stay visible.
 
 The enhancement and transcription calls are synchronous, so the UI pauses while they run.
 
@@ -137,7 +143,7 @@ On Linux, `native/linux_capture.c` implements the `wasapi_*` C API and dynamical
 - Mode `2` (System): `@DEFAULT_MONITOR@`
 - Mode `3` (Both): opens both and mixes them by averaging; if one fails, capture continues with the other (`partial`)
 
-Each stream requests 16 kHz mono signed 16-bit PCM and drains in a background `pthread` so `wasapi_read` remains non-blocking for the 200 ms UI poll loop. Works with both PipeWire (`pipewire-pulse`) and PulseAudio.
+Each stream requests 16 kHz mono signed 16-bit PCM and drains in a background `pthread` so `wasapi_read` remains non-blocking for the 200 ms UI poll loop. Works with both PipeWire (`pipewire-pulse`) and PulseAudio. If `libpulse-simple.so.0` is missing, Start meeting records notes only and the status line says so. Run native capture tests with `bash scripts/test-native-capture-linux.sh`.
 
 ## macOS capture
 
@@ -159,7 +165,7 @@ Order:
 
 **Auto / EN / ES** chooses the spoken language. Auto detects English or Spanish per chunk. Use the multilingual `ggml-base.bin` model for Spanish. English-only `.en` models cannot transcribe Spanish.
 
-The OpenRouter key is saved from Settings into the müsli data directory. It is not written to the history file. Windows text fields have no password mode, so the key is visible while you type it; after save the field is cleared.
+The OpenRouter key is saved from Settings into the müsli data directory. It is not written to the history file. Desktop text fields have no password mode, so the key is visible while you type it; after save the field is cleared.
 
 ### whisper.cpp bridge
 
@@ -175,25 +181,25 @@ UI (ui.app.run)
   ↓
 State + Msg
   ↓
-capture.blood          Wasapi FFI → wasapi_shim.c / macos_capture.m → 16 kHz mono PCM
+capture.blood          Wasapi FFI → wasapi_shim.c / linux_capture.c / macos_capture.m → 16 kHz mono PCM
 pcm.blood              downmix, resample, WAV, chunking
 transcribe.blood       whisper bridge, else OpenRouter STT, else placeholder
 store.blood            JSON meetings.json via std.sys.Fs
   ↓
-OpenRouter enhance → structured notes
+Enhance → OpenRouter or local Qwen → structured notes
 ```
 
 | File | Role |
 |---|---|
 | `main.blood` | Window, capture polling, chunked transcription, enhance, history |
-| `meeting.blood` | `Meeting` (`id`, `title`, `notes`, `transcript`, `enhanced`, `created_at`, `updated_at`) |
+| `meeting.blood` | `Meeting` (`id`, `title`, `notes`, `transcript`, `segments`, `enhanced`, `created_at`, `updated_at`) |
 | `store.blood` | Data dir, load/save, upsert, delete |
 | `secrets.blood` | OpenRouter key saved from Settings |
 | `enhance.blood` | Enhance backend, model choice, OpenRouter and local chat |
-| `native/llm_shim.c` | Starts and stops the local `llama-server` process |
+| `native/llm_shim.c` | Starts and stops the local `llama-server` process on Windows |
 | `scripts/setup-llm.ps1` | Downloads llama-server and the Qwen 3B / 4B GGUF files |
 | `capture.blood` | Capture session API over the native capture shims |
-| `native/wasapi_shim.c` | COM/WASAPI on Windows; stub on other unsupported hosts |
+| `native/wasapi_shim.c` | COM/WASAPI on Windows; platform dispatch on Linux and macOS |
 | `native/linux_capture.c` | PulseAudio/PipeWire capture via `dlopen("libpulse-simple.so.0")` |
 | `native/macos_capture.m` | macOS AudioQueue mic + CoreAudio Process Tap / ScreenCaptureKit system audio capture |
 | `native/mic_permission.c` | Windows microphone consent request |
@@ -206,7 +212,8 @@ OpenRouter enhance → structured notes
 | `scripts/setup-whisper.sh` | macOS/Linux: builds `libgranola_whisper.{dylib,so}` and downloads `ggml-base.bin` |
 | `scripts/bundle-macos.sh` | Packages and signs `dist/müsli.app` with macOS TCC `Info.plist` keys |
 | `scripts/test-native-capture.sh` | Runs macOS Objective-C capture tests (`tests/native/capture_macos_tests.m`) |
-| `transcription.blood` | Compatibility names over `granola.transcribe` |
+| `scripts/test-native-capture-linux.sh` | Runs Linux native capture tests (`tests/native/capture_linux_tests.c`) |
+| `transcription.blood` | Compatibility names over `musli.transcribe` |
 
 ### History on disk
 
@@ -226,18 +233,20 @@ Load runs at startup. A missing directory or file yields an empty list. If the n
 ## Known limitations
 
 - **Multiline notes:** Desktop `v.field` is single-line and turns line breaks into spaces. `v.editor` / `SharedDocument` still does not receive typing in `ui.app.run` ([anomalyco/blood#2249](https://github.com/anomalyco/blood/issues/2249), [#2552](https://github.com/anomalyco/blood/issues/2552)). `platform_field` is for native iOS/Android editors. Notes therefore use a fill-height field. The transcript tab keeps captured line breaks in a wrapped read-only view.
-- **WASAPI:** implemented in the C shim. Capture has been opened on this Windows 11 machine; longer meeting runs still need a real session.
+- **Capture:** Windows uses WASAPI, Linux uses PulseAudio/PipeWire, and macOS uses CoreAudio with a ScreenCaptureKit fallback. Longer meeting runs still need a real session on each platform.
+- **macOS permissions:** the `.app` bundle carries the TCC usage strings. System audio needs macOS 14.2+ for CoreAudio process taps; older 13.0–14.1 systems use the ScreenCaptureKit fallback.
 - **whisper.cpp:** run `scripts/setup-whisper.ps1` (Windows) or `bash scripts/setup-whisper.sh` (macOS/Linux) once after clone. Without the built bridge and `models/ggml-base.bin`, transcription uses OpenRouter or the placeholder. Auto language detection can misfire on silence or mixed-language chunks.
-- **Enhance and transcribe** need network when the HTTP path is used. Local Enhance needs the setup script and stays on this machine. Errors stay in the status line.
-- **Local Qwen** currently uses the CPU llama-server build. The first Enhance after a model change waits while the GGUF loads.
+- **Enhance and transcribe** need network when the HTTP path is used. Local Enhance currently runs on Windows only and needs the setup script. Errors stay in the status line.
+- **Local Qwen** currently uses the Windows CPU llama-server build. The first Enhance after a model change waits while the GGUF loads.
 - Blood is pre-alpha; UI/HTTP APIs can still move.
 
 ## Next steps
 
-1. Run capture on Windows 11 and confirm mic, loopback, and mixed PCM.
-2. Fold `scripts/setup-whisper.ps1` into the future installer so a new checkout builds the bridge and downloads the model with no extra Whisper steps.
-3. Move history to `bsqlite` and add chat over one or many meetings.
-4. Switch notes to a multiline editor when `ui.app.run` can edit `SharedDocument` on desktop.
+1. Run capture on Windows 11, Linux, and macOS and confirm mic, loopback, and mixed PCM.
+2. Fold the Whisper setup scripts into the future installer so a new checkout builds the bridge and downloads the model with no extra Whisper steps.
+3. Add Linux and macOS local Enhance, or keep OpenRouter as the cross-platform Enhance path.
+4. Move history to `bsqlite` and add chat over one or many meetings.
+5. Switch notes to a multiline editor when `ui.app.run` can edit `SharedDocument` on desktop.
 
 ## License
 

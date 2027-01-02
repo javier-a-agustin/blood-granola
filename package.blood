@@ -1,7 +1,7 @@
 Package {
-  name: "granola"
+  name: "musli"
   version: "0.0.3"
-  entry: "granola.main"
+  entry: "musli.main"
   toolchain: "0.0.26"
   deps: [
     Dep {

@@ -1,4 +1,4 @@
-namespace granola.pcm
+namespace musli.pcm
 
 /// Pure PCM helpers: downmix, resample, WAV encoding, and chunking.
 /// Capture on Windows already returns 16 kHz mono i16 from the WASAPI shim.

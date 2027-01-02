@@ -1,4 +1,4 @@
-namespace granola
+namespace musli
 
 fn layout_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
   let _ = s
@@ -28,7 +28,7 @@ fn long_meeting(lines: u64) -> Meeting {
 }
 
 fn saved_sprint() -> Meeting needs { std.sys.Fs, std.sys.Env } {
-  let (meetings, _) = granola.store.load()
+  let (meetings, _) = musli.store.load()
   for i in 0..meetings.len() {
     if meetings[i].title == "Sprint demo and retro" { return meetings[i].clone() }
   }

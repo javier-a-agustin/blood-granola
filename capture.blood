@@ -1,4 +1,4 @@
-namespace granola.capture
+namespace musli.capture
 
 /// Cross-platform audio capture (Windows WASAPI, Linux PulseAudio/PipeWire, macOS CoreAudio).
 ///
@@ -11,7 +11,7 @@ namespace granola.capture
 ///
 /// `poll_pcm` returns 16 kHz mono int16. The native backends downmix and
 /// resample device audio to 16 kHz mono; the same conversion is implemented
-/// and tested in `granola.pcm`.
+/// and tested in `musli.pcm`.
 ///
 /// One capture session at a time. `mode` 1 = mic, 2 = loopback, 3 = both.
 /// Opening the microphone requests OS microphone access, which can show the
@@ -129,7 +129,7 @@ pub fn poll_pcm(session: CaptureSession) -> Result<Vec<i16>, CaptureError> needs
   }
   // Shim already emits 16 kHz mono. This keeps the tested Blood conversion
   // on the live path; equal rate and one channel return the same samples.
-  .Ok(granola.pcm.to_mono_16k_from_i16(out, 1, 16000))
+  .Ok(musli.pcm.to_mono_16k_from_i16(out, 1, 16000))
 }
 
 pub fn is_running(session: CaptureSession) -> bool {

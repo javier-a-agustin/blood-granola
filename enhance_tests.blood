@@ -1,4 +1,4 @@
-namespace granola.enhance
+namespace musli.enhance
 
 test "openrouter paid and free map to the live model ids" {
   assert openrouter_model_id("paid") == "openai/gpt-4o-mini"

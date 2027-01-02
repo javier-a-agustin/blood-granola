@@ -1,4 +1,4 @@
-namespace granola
+namespace musli
 
 /// Desktop prototype for müsli (Windows 11, Linux, and macOS), a meeting notepad similar to Granola.
 /// Rough notes + transcript, optional capture/transcribe placeholders, Enhance via OpenRouter or a local Qwen model.
@@ -55,8 +55,8 @@ struct State {
   selected: Option<u64> = .None
   status: str = "Ready"
   data_dir: str = ""
-  capture: Option<granola.capture.CaptureSession> = .None
-  source: granola.capture.CaptureSource = .Both
+  capture: Option<musli.capture.CaptureSession> = .None
+  source: musli.capture.CaptureSource = .Both
   pcm_pending: Vec<i16> = []
   captured_samples: u64 = 0
   transcribed_samples: u64 = 0
@@ -81,7 +81,7 @@ fn new_id() -> str needs { std.sys.Clock } {
 }
 
 fn persist(mut s: State) needs { std.sys.Fs, std.sys.Env } {
-  if granola.store.save(s.history) {
+  if musli.store.save(s.history) {
     s.save_state = .Saved
   } else {
     s.save_state = .Error
@@ -99,13 +99,13 @@ fn upsert_current(mut s: State) needs { std.sys.Clock, std.sys.Fs, std.sys.Env }
   if s.current.title == "" || s.current.title == "Untitled meeting" || s.current.title == s.current.id {
     s.current.title = s.current.display_title()
   }
-  s.history = granola.store.upsert(move s.history, s.current.clone())
+  s.history = musli.store.upsert(move s.history, s.current.clone())
   persist(mut s)
 }
 
-fn halt_capture(mut s: State) needs { granola.capture.Wasapi } {
+fn halt_capture(mut s: State) needs { musli.capture.Wasapi } {
   match move s.capture {
-    .Some(session) => granola.capture.stop(move session)
+    .Some(session) => musli.capture.stop(move session)
     .None => ()
   }
   s.capture = .None
@@ -125,7 +125,7 @@ fn pane_from_index(i: u64) -> Pane {
   if i == 1 { .Transcript } else if i == 2 { .Enhanced } else { .Notes }
 }
 
-fn source_index(s: granola.capture.CaptureSource) -> u64 {
+fn source_index(s: musli.capture.CaptureSource) -> u64 {
   match s {
     .Mic => 0
     .Loopback => 1
@@ -133,7 +133,7 @@ fn source_index(s: granola.capture.CaptureSource) -> u64 {
   }
 }
 
-fn source_from_index(i: u64) -> granola.capture.CaptureSource {
+fn source_from_index(i: u64) -> musli.capture.CaptureSource {
   if i == 0 { .Mic } else if i == 1 { .Loopback } else { .Both }
 }
 
@@ -240,7 +240,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
   let sidebar_w = if vw < 900.0 { 200.0 } else { 248.0 }
   let theme = ui.Theme.dark()
   // Leave room for macOS full-size-content-view traffic lights in the titlebar.
-  let root_pad = if granola.capture.is_macos() {
+  let root_pad = if musli.capture.is_macos() {
     ui.Insets { left: 16.0, top: 38.0, right: 16.0, bottom: 16.0 }
   } else {
     ui.Insets.all(16.0)
@@ -265,12 +265,12 @@ fn draw(s: State, mut v: ui.View<Msg>) {
     pad: ui.Insets.xy(0.0, 4.0)
   })
   let notes_spec = ui.FieldSpec { style: notes_field_st, font: .Some(ui.Font.sized(15.0, ui.FACE_REGULAR)) }
-  let title_spec = if granola.capture.is_macos() {
+  let title_spec = if musli.capture.is_macos() {
     ui.FieldSpec { h: .Fixed { pt: 42.0 }, style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
   } else {
     ui.FieldSpec { style: field_st, font: .Some(ui.Font.sized(16.0, ui.FACE_MEDIUM)) }
   }
-  let paste_spec = if granola.capture.is_macos() {
+  let paste_spec = if musli.capture.is_macos() {
     ui.FieldSpec { h: .Fixed { pt: 38.0 }, style: field_st }
   } else {
     ui.FieldSpec { style: field_st }
@@ -385,11 +385,11 @@ fn draw(s: State, mut v: ui.View<Msg>) {
         }
 
         v.row("enhance-pick", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-          ui.kit.segments(mut v, "enhance-backend", ["OpenRouter", "Local"], granola.enhance.backend_index(s.enhance_backend), 200.0, .Dark, { i => Msg.SetEnhanceBackend(i) })
+          ui.kit.segments(mut v, "enhance-backend", ["OpenRouter", "Local"], musli.enhance.backend_index(s.enhance_backend), 200.0, .Dark, { i => Msg.SetEnhanceBackend(i) })
           if s.enhance_backend == "local" {
-            ui.kit.segments(mut v, "local-model", ["Qwen 3B", "Qwen 4B"], granola.enhance.local_index(s.local_model), 200.0, .Dark, { i => Msg.SetLocalModel(i) })
+            ui.kit.segments(mut v, "local-model", ["Qwen 3B", "Qwen 4B"], musli.enhance.local_index(s.local_model), 200.0, .Dark, { i => Msg.SetLocalModel(i) })
           } else {
-            ui.kit.segments(mut v, "openrouter-model", ["GPT-4o mini", "Gemma 4 free"], granola.enhance.openrouter_index(s.openrouter_model), 260.0, .Dark, { i => Msg.SetOpenRouterModel(i) })
+            ui.kit.segments(mut v, "openrouter-model", ["GPT-4o mini", "Gemma 4 free"], musli.enhance.openrouter_index(s.openrouter_model), 260.0, .Dark, { i => Msg.SetOpenRouterModel(i) })
           }
         }
         if compact {
@@ -414,8 +414,8 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 }
 
 fn flush_transcript(mut s: State, force: bool)
-  needs { http.Client, std.sys.Env, std.sys.Fs, granola.transcribe.Whisper } {
-  let chunk_len = granola.pcm.samples_for_seconds(8)
+  needs { http.Client, std.sys.Env, std.sys.Fs, musli.transcribe.Whisper } {
+  let chunk_len = musli.pcm.samples_for_seconds(8)
   if s.pcm_pending.len() == 0 { return }
   if !force && s.pcm_pending.len() < chunk_len { return }
   // Keep a short tail until stop, so a partial word is less likely to be cut.
@@ -425,7 +425,7 @@ fn flush_transcript(mut s: State, force: bool)
   }
   s.transcribing = true
   let pending = std.mem.take(mut s.pcm_pending)
-  let chunks = granola.pcm.chunk_pcm(pending, chunk_len)
+  let chunks = musli.pcm.chunk_pcm(pending, chunk_len)
   let source = "none"
   for i in 0..chunks.len() {
     let chunk = chunks[i].clone()
@@ -435,10 +435,10 @@ fn flush_transcript(mut s: State, force: bool)
       let start_ms = samples_to_ms(s.transcribed_samples)
       s.transcribed_samples += chunk.len()
       let end_ms = samples_to_ms(s.transcribed_samples)
-      let result = granola.transcribe.transcribe_chunk(chunk, s.language)
+      let result = musli.transcribe.transcribe_chunk(chunk, s.language)
       source = result.source.clone()
       if result.text != "" {
-        s.current.transcript = granola.transcribe.append_chunk(s.current.transcript, result.text)
+        s.current.transcript = musli.transcribe.append_chunk(s.current.transcript, result.text)
         s.current.segments.push(TranscriptCue {
           start_ms: start_ms
           end_ms: end_ms
@@ -452,19 +452,19 @@ fn flush_transcript(mut s: State, force: bool)
 }
 
 fn persist_enhance_choice(mut s: State) needs { std.sys.Fs, std.sys.Env } {
-  let prefs = granola.enhance.Prefs {
+  let prefs = musli.enhance.Prefs {
     backend: s.enhance_backend.clone()
     openrouter_model: s.openrouter_model.clone()
     local_model: s.local_model.clone()
   }
-  if !granola.enhance.save_prefs(prefs) {
+  if !musli.enhance.save_prefs(prefs) {
     s.status = "Error: could not save the Enhance model choice"
     s.save_state = .Error
   }
 }
 
 fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
-  needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Clock, granola.capture.Wasapi, granola.transcribe.Whisper, granola.enhance.Llm } {
+  needs { http.Client, std.sys.Env, std.sys.Fs, std.sys.Clock, musli.capture.Wasapi, musli.transcribe.Whisper, musli.enhance.Llm } {
   match msg {
     .StartMeeting => {
       s.recording = true
@@ -476,24 +476,24 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       s.pcm_pending.clear()
       s.captured_samples = 0
       s.transcribed_samples = resume_transcribed_samples(s.current)
-      let config = granola.capture.CaptureConfig { source: s.source }
-      match granola.capture.start(config) {
+      let config = musli.capture.CaptureConfig { source: s.source }
+      match musli.capture.start(config) {
         .Ok(session) => {
-          s.capturing = granola.capture.is_running(session)
-          let partial = granola.capture.is_partial(session)
+          s.capturing = musli.capture.is_running(session)
+          let partial = musli.capture.is_partial(session)
           s.capture = .Some(session)
           s.status = if partial {
             "Recording — one capture source failed; using the source that opened"
           } else {
-            "Recording — capturing ${granola.capture.source_label(s.source)}"
+            "Recording — capturing ${musli.capture.source_label(s.source)}"
           }
           cmds.after(std.time.millis(200), .PollCapture)
         }
         .Err(.Unsupported) => {
           s.capturing = false
-          s.status = if granola.capture.is_linux() {
+          s.status = if musli.capture.is_linux() {
             "Recording notes only — libpulse-simple.so.0 (PipeWire/PulseAudio) not found"
-          } else if granola.capture.is_macos() {
+          } else if musli.capture.is_macos() {
             "Recording notes only — system audio capture requires macOS 14.2+"
           } else {
             "Recording notes only — audio capture unavailable on this platform"
@@ -517,7 +517,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     .StopMeeting => {
       halt_capture(mut s)
       flush_transcript(mut s, true)
-      granola.transcribe.release_local()
+      musli.transcribe.release_local()
       upsert_current(mut s)
       if s.save_state is .Saved {
         s.status = "Meeting stopped and saved"
@@ -527,7 +527,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       if s.recording {
         s.capturing = true
         if s.capture is .Some(session) {
-          match granola.capture.poll_pcm(session) {
+          match musli.capture.poll_pcm(session) {
             .Ok(pcm) => {
               if pcm.len() > 0 {
                 s.captured_samples += pcm.len()
@@ -569,7 +569,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         s.status = "Stop recording before changing the capture source"
       } else {
         s.source = source_from_index(i)
-        s.status = "Capture source: ${granola.capture.source_label(s.source)}"
+        s.status = "Capture source: ${musli.capture.source_label(s.source)}"
       }
     }
     .SetLanguage(i) => {
@@ -588,7 +588,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       s.key_draft = text
     }
     .SaveKey => {
-      if granola.secrets.save(s.key_draft) {
+      if musli.secrets.save(s.key_draft) {
         s.key_draft = ""
         s.key_saved = true
         s.status = "OpenRouter API key saved"
@@ -600,7 +600,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       }
     }
     .ClearKey => {
-      if granola.secrets.clear() {
+      if musli.secrets.clear() {
         s.key_draft = ""
         s.key_saved = false
         s.status = "OpenRouter API key cleared"
@@ -610,23 +610,23 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
       }
     }
     .SetEnhanceBackend(i) => {
-      s.enhance_backend = granola.enhance.backend_from_index(i)
+      s.enhance_backend = musli.enhance.backend_from_index(i)
       persist_enhance_choice(mut s)
-      s.status = "Enhance: ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}"
+      s.status = "Enhance: ${musli.enhance.choice_label(musli.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}"
     }
     .SetOpenRouterModel(i) => {
-      s.openrouter_model = granola.enhance.openrouter_from_index(i)
+      s.openrouter_model = musli.enhance.openrouter_from_index(i)
       persist_enhance_choice(mut s)
-      s.status = "Enhance: ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}"
+      s.status = "Enhance: ${musli.enhance.choice_label(musli.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}"
     }
     .SetLocalModel(i) => {
-      s.local_model = granola.enhance.local_from_index(i)
+      s.local_model = musli.enhance.local_from_index(i)
       persist_enhance_choice(mut s)
-      s.status = "Enhance: ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}"
+      s.status = "Enhance: ${musli.enhance.choice_label(musli.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}"
     }
     .TranscribePaste => {
       s.transcribing = true
-      let result = granola.transcribe.from_text(s.current.transcript)
+      let result = musli.transcribe.from_text(s.current.transcript)
       s.current.transcript = result.text
       s.transcribing = false
       s.status = "Transcript normalized (${result.source})"
@@ -636,7 +636,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         halt_capture(mut s)
         flush_transcript(mut s, true)
       }
-      granola.transcribe.release_local()
+      musli.transcribe.release_local()
       if s.current.has_content() { upsert_current(mut s) }
       s.current = Meeting {}
       s.selected = .None
@@ -651,7 +651,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
           halt_capture(mut s)
           flush_transcript(mut s, true)
         }
-        granola.transcribe.release_local()
+        musli.transcribe.release_local()
         if s.current.has_content() { upsert_current(mut s) }
         s.current = s.history[i].clone()
         s.selected = .Some(i)
@@ -666,7 +666,7 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
         .Some(i) => {
           if i < s.history.len() {
             let id = s.history[i].id.clone()
-            s.history = granola.store.remove_id(s.history.clone(), id)
+            s.history = musli.store.remove_id(s.history.clone(), id)
             persist(mut s)
             s.selected = .None
             if s.current.id == id {
@@ -687,16 +687,16 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
     }
     .Enhance => {
       s.enhancing = true
-      let cleaned = granola.transcribe.from_text(s.current.transcript)
+      let cleaned = musli.transcribe.from_text(s.current.transcript)
       s.current.transcript = cleaned.text
       let enhance_transcript = stamped_transcript(s.current)
       if s.enhance_backend == "local" {
-        s.status = "Starting local ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}..."
-        let ready = granola.enhance.ensure_local(s.local_model)
+        s.status = "Starting local ${musli.enhance.choice_label(musli.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}..."
+        let ready = musli.enhance.ensure_local(s.local_model)
         if ready == "ready" {
           s.status = "Enhancing locally..."
           try {
-            let result = granola.enhance.enhance_local(s.current.notes, enhance_transcript)?
+            let result = musli.enhance.enhance_local(s.current.notes, enhance_transcript)?
             s.current.enhanced = result
             s.pane = .Enhanced
             s.status = "Enhanced"
@@ -726,11 +726,11 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
           s.save_state = .Error
         }
       } else {
-        match granola.secrets.load() {
+        match musli.secrets.load() {
           .Some(key) => {
-            s.status = "Enhancing with ${granola.enhance.choice_label(granola.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}..."
+            s.status = "Enhancing with ${musli.enhance.choice_label(musli.enhance.Prefs { backend: s.enhance_backend.clone(), openrouter_model: s.openrouter_model.clone(), local_model: s.local_model.clone() })}..."
             try {
-              let result = granola.enhance.enhance_openrouter(s.current.notes, enhance_transcript, s.openrouter_model, key)?
+              let result = musli.enhance.enhance_openrouter(s.current.notes, enhance_transcript, s.openrouter_model, key)?
               s.current.enhanced = result
               s.pane = .Enhanced
               s.status = "Enhanced"
@@ -766,9 +766,9 @@ fn on(mut s: State, move msg: Msg, mut cmds: ui.Cmds<Msg>)
 }
 
 fn boot() -> State needs { std.sys.Fs, std.sys.Env } {
-  let dir = granola.store.data_dir()
-  let _ = granola.store.ensure_dir()
-  let (loaded, err) = granola.store.load()
+  let dir = musli.store.data_dir()
+  let _ = musli.store.ensure_dir()
+  let (loaded, err) = musli.store.load()
   let history: Vec<Meeting> = []
   for i in 0..loaded.len() {
     let m = loaded[i].clone()
@@ -793,13 +793,13 @@ fn boot() -> State needs { std.sys.Fs, std.sys.Env } {
       save_state = .Error
     }
   }
-  let prefs = granola.enhance.load_prefs()
+  let prefs = musli.enhance.load_prefs()
   State {
     history: history
     status: status
     save_state: save_state
     data_dir: dir
-    key_saved: granola.secrets.has_key()
+    key_saved: musli.secrets.has_key()
     enhance_backend: prefs.backend
     openrouter_model: prefs.openrouter_model
     local_model: prefs.local_model
@@ -807,7 +807,7 @@ fn boot() -> State needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn main() -> u8 {
-  provide { ui.WindowHost, http.Client.Host, granola.capture.Wasapi, granola.transcribe.Whisper, granola.enhance.Llm } {
+  provide { ui.WindowHost, http.Client.Host, musli.capture.Wasapi, musli.transcribe.Whisper, musli.enhance.Llm } {
     ui.app.run("müsli", 1200.0, 840.0, boot(), draw, on)
   }
 }

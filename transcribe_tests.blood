@@ -1,4 +1,4 @@
-namespace granola.transcribe
+namespace musli.transcribe
 
 test "from_text trims paste" {
   let r = from_text("  hello meeting  ")
