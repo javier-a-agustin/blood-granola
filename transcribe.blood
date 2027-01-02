@@ -1,4 +1,4 @@
-namespace granola.transcribe
+namespace musli.transcribe
 
 /// Transcription backends, tried in order:
 /// 1. Local whisper.cpp, through `native/whisper_shim.c` and the
@@ -70,7 +70,7 @@ pub fn from_pcm(pcm: Vec<i16>, sample_rate: u32, channels: u8) -> TranscribeResu
 }
 
 fn env_or_empty(name: str) -> str needs { std.sys.Env, std.sys.Fs } {
-  granola.env.lookup_or_empty(name)
+  musli.env.lookup_or_empty(name)
 }
 
 fn file_present(path: str) -> bool needs { std.sys.Fs } {
@@ -156,8 +156,8 @@ fn try_whisper(pcm: Vec<i16>, language: str) -> Option<str> needs { std.sys.Env,
   let lib_bytes = std.bytes.of_str(lib)
   let opened = Whisper.whisper_open(model_bytes.view_of(), lib_bytes.view_of())
   if opened != 0 { return .None }
-  let normalized = granola.pcm.to_mono_16k_from_i16(pcm, 1, 16000)
-  let samples = granola.pcm.i16_to_f32_mono(normalized)
+  let normalized = musli.pcm.to_mono_16k_from_i16(pcm, 1, 16000)
+  let samples = musli.pcm.i16_to_f32_mono(normalized)
   let lang = normalize_language(language)
   let lang_bytes = std.bytes.of_str(lang)
   let out = Vec.filled<u8>(8192, 0)
@@ -180,12 +180,12 @@ pub fn release_local() needs { Whisper } {
 fn transcribe_openrouter(pcm: Vec<i16>, api_key: str, language: str) -> str
   needs { http.Client }
   fails { http.ClientError, http.InvalidHeader } {
-  let normalized = granola.pcm.to_mono_16k_from_i16(pcm, 1, 16000)
-  let wav = granola.pcm.wav_encode(normalized, 16000, 1)
+  let normalized = musli.pcm.to_mono_16k_from_i16(pcm, 1, 16000)
+  let wav = musli.pcm.wav_encode(normalized, 16000, 1)
   // Keep the float mix-format converter reachable for callers that still
   // hold device frames. Capture already delivers 16 kHz mono, so this is a
   // no-op shape check on an empty mix buffer.
-  let _ = granola.pcm.wav_from_mix_f32([], 2, 48000)
+  let _ = musli.pcm.wav_from_mix_f32([], 2, 48000)
   let b64 = std.enc.base64_str(wav.view_of(), std.enc.Base64.Standard)
   let model = "openai/whisper-1"
   let body = TranscribeReq {
@@ -214,7 +214,7 @@ pub fn transcribe_chunk(pcm: Vec<i16>, language: str) -> TranscribeResult
     }
     .None => ()
   }
-  match granola.secrets.load() {
+  match musli.secrets.load() {
     .Some(key) => {
       try {
         let text = transcribe_openrouter(pcm, key, language)?

@@ -1,4 +1,4 @@
-namespace granola
+namespace musli
 
 test "enhance picker shows openrouter models by default" {
   let w = ui.Scene.open<Msg>(64, 1200.0, 840.0)

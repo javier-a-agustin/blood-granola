@@ -1,4 +1,4 @@
-namespace granola
+namespace musli
 
 test "format_stamp pads minutes and seconds" {
   assert format_stamp(0) == "00:00"

@@ -25,13 +25,13 @@ fi
 PROFILE="${1:-release}"
 BUILD_DIR="$ROOT/.blood-build/$PROFILE"
 mkdir -p "$BUILD_DIR"
-BIN="$BUILD_DIR/granola"
+BIN="$BUILD_DIR/musli"
 
 if [[ "$PROFILE" == "debug" ]]; then
-  blood build --dev granola.main -o "$BIN"
+  blood build --dev musli.main -o "$BIN"
 else
   PROFILE=release
-  blood build granola.main -o "$BIN"
+  blood build musli.main -o "$BIN"
 fi
 [[ -x "$BIN" ]]
 

@@ -1,7 +1,7 @@
-namespace granola.store
+namespace musli.store
 
-fn sample(move id: str, move title: str) -> granola.Meeting {
-  granola.Meeting { id: id, title: title, notes: "n", transcript: "t", enhanced: "", created_at: 1, updated_at: 2 }
+fn sample(move id: str, move title: str) -> musli.Meeting {
+  musli.Meeting { id: id, title: title, notes: "n", transcript: "t", enhanced: "", created_at: 1, updated_at: 2 }
 }
 
 test "missing history file loads empty" {
@@ -14,7 +14,7 @@ test "missing history file loads empty" {
 
 test "save then load round-trips meetings" {
   provide { std.sys.MemFs, std.sys.Env.Empty } {
-    let meetings: Vec<granola.Meeting> = [sample("m1", "Standup")]
+    let meetings: Vec<musli.Meeting> = [sample("m1", "Standup")]
     assert save(meetings)
     let (loaded, err) = load()
     assert err is .None
@@ -73,7 +73,7 @@ test "legacy granola_history.json imports when meetings.json is missing" {
 }
 
 test "upsert replaces by id and remove_id drops it" {
-  let meetings: Vec<granola.Meeting> = []
+  let meetings: Vec<musli.Meeting> = []
   meetings = upsert(move meetings, sample("m1", "One"))
   meetings = upsert(move meetings, sample("m1", "Uno"))
   assert meetings.len() == 1

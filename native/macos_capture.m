@@ -1,7 +1,7 @@
 // macOS audio capture shim for müsli.
 //
 // Implements the same flat C API as `native/wasapi_shim.c` so Blood FFI
-// (`granola.capture`) works identically on Windows and macOS:
+// (`musli.capture`) works identically on Windows and macOS:
 //   - mode 1: default microphone via AudioQueue (16 kHz mono int16)
 //   - mode 2: system audio loopback:
 //       * default on macOS 14.2+: CoreAudio Process Tap (audio-only permission,

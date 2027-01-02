@@ -1,4 +1,4 @@
-namespace granola
+namespace musli
 
 /// One saved meeting. JSON uses `@derive(std.Json)` so history can round-trip
 /// through `std.json.encode` / `std.json.decode`.

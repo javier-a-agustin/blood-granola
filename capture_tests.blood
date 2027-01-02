@@ -1,4 +1,4 @@
-namespace granola.capture
+namespace musli.capture
 
 test "source modes and labels match FFI contract" {
   assert source_mode(.Mic) == 1

@@ -1,8 +1,8 @@
-namespace granola.transcription
+namespace musli.transcription
 
-/// Compatibility wrapper around `granola.transcribe`.
+/// Compatibility wrapper around `musli.transcribe`.
 /// `main` landed a short placeholder in this file. The app uses
-/// `granola.transcribe`; these functions keep the older names callable.
+/// `musli.transcribe`; these functions keep the older names callable.
 @derive(Copy)
 pub enum TranscriptionError {
   ModelNotLoaded
@@ -15,14 +15,14 @@ pub struct TranscriptionConfig {
   use_local: bool = false
 }
 
-/// Offline PCM path. Live capture uses `granola.transcribe.transcribe_chunk`.
+/// Offline PCM path. Live capture uses `musli.transcribe.transcribe_chunk`.
 pub fn from_pcm(pcm: Vec<i16>, config: TranscriptionConfig) -> Result<str, TranscriptionError> {
   let _ = config
-  let result = granola.transcribe.from_pcm(pcm, 16000, 1)
+  let result = musli.transcribe.from_pcm(pcm, 16000, 1)
   .Ok(result.text)
 }
 
 /// Direct text path (pasted transcripts or future streaming).
 pub fn from_text(text: str) -> str {
-  granola.transcribe.from_text(text).text
+  musli.transcribe.from_text(text).text
 }

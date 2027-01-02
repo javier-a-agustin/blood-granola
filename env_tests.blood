@@ -1,4 +1,4 @@
-namespace granola.env
+namespace musli.env
 
 test "dotenv supplies a key when the process env is empty" {
   provide { std.sys.MemFs, std.sys.Env.Empty } {

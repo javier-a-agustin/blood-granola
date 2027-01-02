@@ -1,4 +1,4 @@
-namespace granola.enhance
+namespace musli.enhance
 
 /// Enhance backend and model choice, plus the chat call used by both paths.
 ///
@@ -113,7 +113,7 @@ pub fn choice_label(prefs: Prefs) -> str {
 }
 
 fn prefs_path() -> str needs { std.sys.Env, std.sys.Fs } {
-  std.path.join(granola.store.data_dir(), "enhance.json")
+  std.path.join(musli.store.data_dir(), "enhance.json")
 }
 
 pub fn load_prefs() -> Prefs needs { std.sys.Fs, std.sys.Env } {
@@ -131,7 +131,7 @@ pub fn load_prefs() -> Prefs needs { std.sys.Fs, std.sys.Env } {
 }
 
 pub fn save_prefs(prefs: Prefs) -> bool needs { std.sys.Fs, std.sys.Env } {
-  if !granola.store.ensure_dir() { return false }
+  if !musli.store.ensure_dir() { return false }
   let clean = normalize(prefs.clone())
   let encoded = std.json.encode<Prefs>(clean)
   try {

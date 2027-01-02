@@ -1,4 +1,4 @@
-namespace granola
+namespace musli
 
 fn key_ui_on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
   let _ = s
